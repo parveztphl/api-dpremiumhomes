@@ -10,7 +10,7 @@ class UserPaymentController extends Controller
 {
     /**
      * Get Client Payment Information
-     * Fetches static user from JSON and dynamic payment data from ERP Database (tphl_db)
+     * Fetches static user from JSON and dynamic payment data from ERP API
      */
     public function getClientPaymentInfo(Request $request)
     {
@@ -23,208 +23,189 @@ class UserPaymentController extends Controller
             ], 400);
         }
 
-        // 1. Get Static User Data (if exists)
-        $staticUser = $this->getStaticUserById($userId);
-        
-        // Initialize Response Data
-        $responseData = [
-            "client_info" => $staticUser ?: [], // Use static user if found, else empty array
-            "bookings" => []
-        ];
+        // 1. Resolve client dynamically across ERP database and user.json
+        $clientInfo = \App\Services\ErpClientService::resolveClient($userId);
+        $leadId     = $clientInfo['lead_id'];
+        $phone      = $clientInfo['phone'];
+        $email      = $clientInfo['email'];
+        $staticUser = $clientInfo['static_user'];
 
-        $erpClient = null;
-
-        // 2. Try to find the client in ERP database
-        try {
-            if ($staticUser) {
-                // If user found in App DB, match with ERP by phone
-                $phone = $staticUser['phone'] ?? $staticUser['phone_number'] ?? null;
-                if ($phone) {
-                    $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
-                    $erpClient = DB::connection('erp_db')->table('leads')
-                        ->where('phone', 'LIKE', '%' . $cleanPhone . '%')
-                        ->orWhere('phone_number', 'LIKE', '%' . $cleanPhone . '%')
-                        ->first();
-                }
-            } else {
-                // Fallback: If not found in App DB, assume the passed ID is the ERP lead_id
-                $erpClient = DB::connection('erp_db')->table('leads')
-                    ->where('id', $userId)
-                    ->first();
-                    
-                // If found directly in ERP, populate client_info from ERP data
-                if ($erpClient) {
-                    $responseData['client_info'] = [
-                        'lead_id' => $erpClient->id,
-                        'client_name' => $erpClient->full_name,
-                        'phone' => $erpClient->phone ?? $erpClient->phone_number,
-                        'email' => $erpClient->email ?? '',
-                        'company' => $erpClient->company ?? '',
-                        'designation' => $erpClient->designation ?? ''
-                    ];
-                }
-            }
-
-            if ($erpClient) {
-                // If we found an ERP client (either via phone match or direct ID), fetch details
-                $responseData['client_info']['lead_id'] = $erpClient->id;
-                $responseData['client_info']['company'] = $erpClient->company ?? $responseData['client_info']['company'] ?? '';
-                $responseData['client_info']['designation'] = $erpClient->designation ?? $responseData['client_info']['designation'] ?? '';
-
-                    // 3. Fetch all bookings for this client
-                    $bookings = DB::connection('erp_db')->table('lead_bookings')
-                        ->where('lead_id', $erpClient->id)
-                        ->where('booking_status', '!=', 'cancelled')
-                        ->get();
-
-                    foreach ($bookings as $booking) {
-                        $project = DB::connection('erp_db')->table('projects')->where('id', $booking->project_id)->first();
-                        $flat = DB::connection('erp_db')->table('flats')->where('id', $booking->flat_id)->first();
-                        
-                        // Fetch agent name
-                        $agentPayment = DB::connection('erp_db')->table('lead_payments')
-                            ->where('booking_id', $booking->id)
-                            ->where('payment_type', 'booking_money')
-                            ->first();
-                            
-                        $agentName = "System";
-                        if ($agentPayment && $agentPayment->created_by) {
-                            $agent = DB::connection('erp_db')->table('users')->where('id', $agentPayment->created_by)->first();
-                            $agentName = $agent ? $agent->full_name : "System";
-                        }
-
-                        // Calculate Payment Data
-                        $payments = DB::connection('erp_db')->table('lead_payments')
-                            ->where('booking_id', $booking->id)
-                            ->whereIn('payment_status', ['paid', 'partially_paid'])
-                            ->get();
-
-                        $verifiedPayments = $payments->where('verification_status', 'verified');
-
-                        // Base Calculations
-                        $agreementValue = (float) $booking->agreement_value;
-                        $discountAmount = (float) $booking->discount_amount;
-                        $totalPayable = $agreementValue - $discountAmount;
-                        
-                        $totalPaid = $verifiedPayments->sum('amount');
-                        $totalDue = $totalPayable - $totalPaid;
-
-                        // Groups
-                        $bookingMoneyPaid = $verifiedPayments->where('payment_type', 'booking_money')->sum('amount');
-                        $registrationPaid = $verifiedPayments->where('payment_type', 'registration')->sum('amount');
-                        $mutationCostPaid = $verifiedPayments->where('payment_type', 'mutation_cost')->sum('amount');
-                        
-                        $devChargePaid = $verifiedPayments->where('payment_type', 'development_charge')->sum('amount');
-                        
-                        $emiPaid = $verifiedPayments->whereIn('payment_type', ['emi', 'emi_due_settlement'])->sum('amount');
-                        $totalDueEmi = $verifiedPayments->where('due_emi_amount', '>', 0)->sum('due_emi_amount');
-                        $totalServiceFee = $verifiedPayments->whereIn('payment_type', ['emi', 'emi_due_settlement'])->sum('service_fee');
-
-                        // Targets
-                        $landShareTarget = $flat ? (float) $flat->land_share_value : 0;
-                        $devChargeTarget = $flat ? (float) $flat->development_charges : 0;
-                        
-                        $additionalLandSharePaid = $verifiedPayments->where('payment_type', 'land_share')->sum('amount');
-                        $totalLandSharePaid = $bookingMoneyPaid + $registrationPaid + $mutationCostPaid + $additionalLandSharePaid;
-
-                        // Penalties
-                        $allPayments = DB::connection('erp_db')->table('lead_payments')->where('booking_id', $booking->id)->get();
-                        $penaltyCharged = $allPayments->where('verification_status', 'verified')->sum('penalty_amount');
-                        $penaltyPaid = $allPayments->sum('penalty_paid');
-                        $penaltyWaived = $allPayments->sum('penalty_waived');
-                        
-                        // Per EMI Amount Calc
-                        $totalPrice = $flat ? (float) $flat->price_value : 0;
-                        $constructionFee = max(0, $totalPrice - ($landShareTarget + $devChargeTarget));
-                        
-                        $emiStats = DB::connection('erp_db')->table('lead_payments')
-                            ->where('booking_id', $booking->id)
-                            ->whereNotNull('total_emi_no')
-                            ->first();
-                            
-                        $totalEmiCount = $emiStats ? (int) $emiStats->total_emi_no : 0;
-                        $perEmiAmount = ($totalEmiCount > 0) ? round($constructionFee / $totalEmiCount) : 0;
-
-                        // Completed EMI Count
-                        $completedEmiCount = DB::connection('erp_db')->table('emi_schedules')
-                            ->join('lead_payments', 'emi_schedules.lead_payment_id', '=', 'lead_payments.id')
-                            ->where('lead_payments.booking_id', $booking->id)
-                            ->where('lead_payments.verification_status', 'verified')
-                            ->count();
-
-                        // Build Booking Object
-                        $bookingData = [
-                            "booking_id" => $booking->id,
-                            "agent_info" => [
-                                "agent_name" => $agentName
-                            ],
-                            "project_info" => [
-                                "project_id" => $project ? $project->id : null,
-                                "project_name" => $project ? $project->name : 'N/A',
-                                "flat_id" => $flat ? $flat->id : null,
-                                "flat_name" => $flat ? $flat->flat_name : 'N/A',
-                                "floor_no" => $flat ? $flat->floor_no : 'N/A',
-                                "sqft" => $flat ? $flat->sqft : 0
-                            ],
-                            "payment_info" => [
-                                "total_agreement_value" => $agreementValue,
-                                "approved_discount_amount" => $discountAmount,
-                                "total_payable" => $totalPayable,
-                                "total_paid" => $totalPaid,
-                                "total_due" => $totalDue,
-                                "booking_and_registration" => [
-                                    "booking_money_paid" => $bookingMoneyPaid,
-                                    "registration_paid" => $registrationPaid,
-                                    "mutation_cost_paid" => $mutationCostPaid
-                                ],
-                                "land_share" => [
-                                    "total_land_share_target" => $landShareTarget,
-                                    "total_land_share_paid" => $totalLandSharePaid,
-                                    "is_land_share_completed" => ($totalLandSharePaid >= $landShareTarget && $landShareTarget > 0)
-                                ],
-                                "development_charge" => [
-                                    "total_development_charge_target" => $devChargeTarget,
-                                    "development_charge_paid" => $devChargePaid,
-                                    "is_dev_charge_completed" => ($devChargePaid >= $devChargeTarget && $devChargeTarget > 0)
-                                ],
-                                "emi_data" => [
-                                    "per_emi_amount" => $perEmiAmount,
-                                    "total_emi_paid" => $emiPaid,
-                                    "total_service_fee_paid" => $totalServiceFee,
-                                    "completed_emi_count" => $completedEmiCount,
-                                    "due_emi_amount" => $totalDueEmi,
-                                    "has_due_emi" => ($totalDueEmi > 0),
-                                    "bulk_emi_discount_received" => $verifiedPayments->sum('bulk_emi_discount'),
-                                    "penalty_info" => [
-                                        "total_penalty_charged" => $penaltyCharged,
-                                        "total_penalty_paid" => $penaltyPaid,
-                                        "total_penalty_waived" => $penaltyWaived,
-                                        "has_unpaid_penalty" => ($penaltyCharged > ($penaltyPaid + $penaltyWaived))
-                                    ]
-                                ]
-                            ]
-                        ];
-
-                        $responseData['bookings'][] = $bookingData;
-                    }
-                }
-            } catch (\Exception $e) {
-                // Log exception if ERP database fails, return static data only
-                \Log::error("ERP Database Connection Error: " . $e->getMessage());
-            }
-
-        if (empty($responseData['client_info'])) {
+        if (!$leadId && !$phone && !$staticUser) {
             return response()->json([
                 "success" => false, 
-                "message" => "User not found in App Database or ERP Database!"
+                "message" => "User not found in App Database!"
             ], 404);
         }
 
-        return response()->json([
-            "success" => true,
-            "message" => count($responseData['bookings']) > 0 ? "Dynamic payment data loaded." : "Static user data loaded.",
-            "data" => [$responseData]
-        ], 200, [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        // 2. Build dynamic saved properties from ERP bookings & onboard_clients links
+        $dynamicSavedProps = \App\Services\ErpClientService::buildDynamicSavedProperties($leadId, $phone, $email);
+
+        try {
+            $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
+            $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
+
+            $allBookings = [];
+            $clientInfoPayload = null;
+            $apiFailed = false;
+            $rawBodyLast = '';
+
+            // Try to fetch by iterating over each known property
+            if (!empty($dynamicSavedProps)) {
+                foreach ($dynamicSavedProps as $prop) {
+                    $projectName = $prop['name'] ?? '';
+                    $flatName = $prop['flatNo'] ?? '';
+                    
+                    $response = \Illuminate\Support\Facades\Http::withHeaders([
+                        'x-api-key' => $erpApiKey
+                    ])->get($erpApiUrl . '/api/client-payment-info', [
+                        'phone'        => $phone,
+                        'project_name' => $projectName,
+                        'flat_name'    => $flatName
+                    ]);
+                    
+                    if ($response->successful()) {
+                        $rawBodyLast = $response->body();
+                        $resData = json_decode($rawBodyLast, true);
+                        if ($resData && isset($resData['success']) && $resData['success'] === true && !empty($resData['data'])) {
+                            if (!$clientInfoPayload && isset($resData['data'][0]['client_info'])) {
+                                $clientInfoPayload = $resData['data'][0]['client_info'];
+                            }
+                            foreach ($resData['data'] as $dataItem) {
+                                if (!empty($dataItem['bookings']) && is_array($dataItem['bookings'])) {
+                                    foreach ($dataItem['bookings'] as $b) {
+                                        $exists = false;
+                                        foreach($allBookings as $existingB) {
+                                            if ($existingB['booking_id'] == $b['booking_id']) {
+                                                $exists = true; break;
+                                            }
+                                        }
+                                        if (!$exists) $allBookings[] = $b;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        $apiFailed = true;
+                        $rawBodyLast = $response->body();
+                    }
+                }
+            } else {
+                // Fallback to searching by just phone if no saved properties found yet
+                $response = \Illuminate\Support\Facades\Http::withHeaders([
+                    'x-api-key' => $erpApiKey
+                ])->get($erpApiUrl . '/api/client-payment-info', [
+                    'phone' => $phone
+                ]);
+                if ($response->successful()) {
+                    $rawBodyLast = $response->body();
+                    $resData = json_decode($rawBodyLast, true);
+                    if ($resData && isset($resData['success']) && $resData['success'] === true && !empty($resData['data'])) {
+                        if (isset($resData['data'][0]['client_info'])) {
+                            $clientInfoPayload = $resData['data'][0]['client_info'];
+                        }
+                        foreach ($resData['data'] as $dataItem) {
+                            if (!empty($dataItem['bookings']) && is_array($dataItem['bookings'])) {
+                                foreach ($dataItem['bookings'] as $b) {
+                                    $allBookings[] = $b;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    $apiFailed = true;
+                    $rawBodyLast = $response->body();
+                }
+            }
+
+            if (!$clientInfoPayload && $apiFailed) {
+                return response()->json([
+                    "success" => false,
+                    "message" => "ERP returned invalid response or user not found",
+                    "raw_response" => $rawBodyLast
+                ]);
+            }
+
+            // Construct the unified data object
+            $data = [
+                'success' => true,
+                'message' => 'Dynamic payment data loaded.',
+                'data' => [
+                    [
+                        'client_info' => $clientInfoPayload ?: [],
+                        'bookings' => $allBookings
+                    ]
+                ]
+            ];
+            
+            // Inject live dynamic savedProperties and update timestamp
+            if (isset($data['data'][0]['client_info'])) {
+                $data['data'][0]['client_info']['savedProperties'] = $dynamicSavedProps;
+                $data['data'][0]['client_info']['lastUpdated'] = date('Y-m-d');
+
+                    // Fetch and inject project expenses for EACH booking
+                    try {
+                        if (!empty($data['data'][0]['bookings']) && is_array($data['data'][0]['bookings'])) {
+                            foreach ($data['data'][0]['bookings'] as $index => $booking) {
+                                $bkProjectName = $booking['project_info']['project_name'] ?? '';
+                                if (!$bkProjectName) continue;
+
+                                $expRes = \Illuminate\Support\Facades\Http::withHeaders([
+                                    'x-api-key' => $erpApiKey
+                                ])->get($erpApiUrl . '/api/project-expenses', [
+                                    'project_name' => $bkProjectName
+                                ]);
+
+                                if ($expRes->successful()) {
+                                    $expData = $expRes->json();
+                                    if (!empty($expData['data']['summary'])) {
+                                        $summary = $expData['data']['summary'];
+                                        
+                                        $clientLandShare = (float)($booking['payment_info']['land_share_info']['total_land_share_amount'] ?? 0);
+                                        $clientDevCharge = (float)($booking['payment_info']['development_charge_info']['total_development_charge_target'] ?? 0);
+                                        
+                                        $clientFlatSqft = (float)($booking['project_info']['sqft'] ?? 0);
+
+                                        // Fallback to savedProperties if sqft not found in booking
+                                        if ($clientFlatSqft <= 0 && !empty($dynamicSavedProps)) {
+                                            $matchedProp = collect($dynamicSavedProps)->firstWhere('name', $bkProjectName);
+                                            if ($matchedProp && !empty($matchedProp['flatSize'])) {
+                                                $clientFlatSqft = (float)preg_replace('/[^0-9.]/', '', $matchedProp['flatSize']);
+                                            }
+                                        }
+
+                                        $costPerSqft = (float)($summary['cost_per_sqft'] ?? 0);
+                                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+
+                                        // Inject project_expenses directly into the booking object
+                                        $data['data'][0]['bookings'][$index]['project_expenses'] = [
+                                            'total_project_expense' => $summary['total_expense'] ?? 0,
+                                            'cost_per_share' => $summary['cost_per_share'] ?? 0,
+                                            'cost_per_sqft' => $costPerSqft,
+                                            'client_land_share_amount' => $clientLandShare,
+                                            'client_development_charge' => $clientDevCharge,
+                                            'client_flat_sqft' => $clientFlatSqft,
+                                            'client_total_expense' => $clientTotalExpense,
+                                        ];
+                                    }
+                                }
+                            }
+                        }
+                    } catch (\Exception $ex) {
+                        \Log::error("Failed to fetch project expenses for payment info: " . $ex->getMessage());
+                    }
+                }
+                
+                return response()->json($data, 200, [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+
+        } catch (\Exception $e) {
+            \Log::error("ERP API Exception: " . $e->getMessage());
+            return response()->json([
+                "success" => false,
+                "message" => "An error occurred while connecting to ERP.",
+                "error" => $e->getMessage()
+            ], 500);
+        }
     }
 
     /**
@@ -233,10 +214,10 @@ class UserPaymentController extends Controller
     private function getStaticUserById($id)
     {
         $path = storage_path('app/json/user.json');
-        if (!File::exists($path)) {
+        if (!\Illuminate\Support\Facades\File::exists($path)) {
             return null;
         }
-        $content = File::get($path);
+        $content = \Illuminate\Support\Facades\File::get($path);
         $allUsers = json_decode($content, true)['users'] ?? [];
         
         $foundUser = collect($allUsers)->firstWhere('id', $id);
@@ -245,4 +226,185 @@ class UserPaymentController extends Controller
         }
         return $foundUser;
     }
+
+    /**
+     * Get Project Expenses
+     * Fetches dynamic expense breakdown from ERP API based on user's project
+     */
+    public function getProjectExpenses(Request $request)
+    {
+        $userId = $request->query('user_id') ?? $request->query('userId');
+        
+        if (!$userId) {
+            return response()->json([
+                "success" => false, 
+                "message" => "User ID not specified!"
+            ], 400);
+        }
+
+        // 1. Resolve client dynamically across ERP database and user.json
+        $clientInfo = \App\Services\ErpClientService::resolveClient($userId);
+        $leadId     = $clientInfo['lead_id'];
+        $phone      = $clientInfo['phone'];
+        $email      = $clientInfo['email'];
+        $staticUser = $clientInfo['static_user'];
+
+        if (!$leadId && !$phone && !$staticUser) {
+            return response()->json([
+                "success" => false, 
+                "message" => "User not found in App Database!"
+            ], 404);
+        }
+
+        $dynamicSavedProps = \App\Services\ErpClientService::buildDynamicSavedProperties($leadId, $phone, $email);
+
+        $projectNames = [];
+        if (!empty($dynamicSavedProps)) {
+            foreach ($dynamicSavedProps as $prop) {
+                if (!empty($prop['name']) && !in_array($prop['name'], $projectNames)) {
+                    $projectNames[] = $prop['name'];
+                }
+            }
+        }
+
+        if (empty($projectNames)) {
+            return response()->json([
+                "success" => false, 
+                "message" => "No project assigned to this user!"
+            ], 400);
+        }
+
+        try {
+            $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
+            $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
+
+            $allProjectExpenses = [];
+
+            foreach ($projectNames as $projectName) {
+                $response = \Illuminate\Support\Facades\Http::withHeaders([
+                    'x-api-key' => $erpApiKey
+                ])->get($erpApiUrl . '/api/project-expenses', [
+                    'project_name' => $projectName
+                ]);
+
+                if ($response->successful()) {
+                    $rawBody = $response->body();
+                    $data = json_decode($rawBody, true);
+                    
+                    if ($data !== null && isset($data['success']) && $data['success'] !== false) {
+                        
+                        // Extract project ID if provided by ERP
+                        $projectId = $data['data']['project_id'] ?? null;
+                        
+                        // Clean up the duplicate data from ERP's data object if we want it strictly at the top
+                        if (isset($data['data']['project_id'])) unset($data['data']['project_id']);
+                        if (isset($data['data']['project_name'])) unset($data['data']['project_name']);
+
+                        // --- Calculate SQFT and Client Expense ---
+                        // Fetch project details for this specific project
+                        $totalShare = 0;
+                        $totalSqft = 0;
+                        $costPerSqft = 0;
+                        $clientTotalExpense = 0;
+                        
+                        // Extract metrics directly from ERP API response
+                        $totalShare = (float)($data['data']['summary']['total_share'] ?? 0);
+                        $totalSqft = (float)($data['data']['summary']['total_sqft'] ?? 0);
+                        $costPerSqft = (float)($data['data']['summary']['cost_per_sqft'] ?? 0);
+                        $totalExpense = (float)($data['data']['summary']['total_expense'] ?? 0);
+                        
+                        $clientFlatSqft = 0;
+                        $clientLandShare = 0;
+                        $clientDevCharge = 0;
+                        $flatName = '';
+                        
+                        if (!empty($dynamicSavedProps)) {
+                            $matchedProp = collect($dynamicSavedProps)->firstWhere('name', $projectName);
+                            if ($matchedProp) {
+                                if (!empty($matchedProp['flatSize'])) {
+                                    $clientFlatSqft = (float)preg_replace('/[^0-9.]/', '', $matchedProp['flatSize']);
+                                }
+                                $flatName = $matchedProp['flatNo'] ?? '';
+                            }
+                        }
+
+                        // Fetch live land_share and development charge from client-payment-info API
+                        try {
+                            if ($phone) {
+                                $cRes = \Illuminate\Support\Facades\Http::withHeaders([
+                                    'x-api-key' => $erpApiKey
+                                ])->get($erpApiUrl . '/api/client-payment-info', [
+                                    'phone' => $phone,
+                                    'project_name' => $projectName,
+                                    'flat_name' => $flatName
+                                ]);
+                                
+                                if ($cRes->successful()) {
+                                    $cData = $cRes->json();
+                                    if (!empty($cData['data'][0]['bookings']) && is_array($cData['data'][0]['bookings'])) {
+                                        foreach ($cData['data'][0]['bookings'] as $booking) {
+                                            if (isset($booking['project_info']['project_name']) && 
+                                                strtolower(trim($booking['project_info']['project_name'])) === strtolower(trim($projectName))) {
+                                                
+                                                $clientLandShare = (float)($booking['payment_info']['land_share_info']['total_land_share_amount'] ?? 0);
+                                                $clientDevCharge = (float)($booking['payment_info']['development_charge_info']['total_development_charge_target'] ?? 0);
+                                                
+                                                // Also take actual sqft from ERP flat table if available
+                                                $erpSqft = (float)($booking['project_info']['sqft'] ?? 0);
+                                                if ($erpSqft > 0) {
+                                                    $clientFlatSqft = $erpSqft;
+                                                }
+                                                
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (\Exception $e) {
+                            \Log::error("Failed to fetch client payment info for land share: " . $e->getMessage());
+                        }
+                        
+                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+
+                        if (!isset($data['data']['summary'])) {
+                            $data['data']['summary'] = [];
+                        }
+                        
+                        $data['data']['summary']['client_total_expense'] = $clientTotalExpense;
+                        $data['data']['summary']['client_land_share'] = $clientLandShare ?? 0;
+                        $data['data']['summary']['client_development_charge'] = $clientDevCharge ?? 0;
+                                                // Restructure so project info is at the very top of each item
+                        $formattedProjectData = [
+                            'project_id'   => $projectId,
+                            'project_name' => $projectName,
+                            'success'      => $data['success'],
+                            'data'         => $data['data']
+                        ];
+                        
+                        $allProjectExpenses[] = $formattedProjectData;
+                    }
+                } else {
+                    \Log::error("ERP API Failed for project {$projectName}: " . $response->body());
+                }
+            }
+
+            return response()->json([
+                "success" => true,
+                "message" => "Project expenses loaded successfully",
+                "projects" => $allProjectExpenses
+            ], 200, [], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+        } catch (\Exception $e) {
+            \Log::error("ERP API Exception: " . $e->getMessage());
+            return response()->json([
+                "success" => false,
+                "message" => "An error occurred while connecting to ERP.",
+                "error" => $e->getMessage()
+            ], 500);
+        }
+    }
 }
+
+
+

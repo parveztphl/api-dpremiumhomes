@@ -13,20 +13,20 @@ use App\Http\Controllers\ProgressController;
 use App\Http\Controllers\ContactController;
 use App\Http\Controllers\AuctionController;
 use App\Http\Controllers\FaqController;
-use App\Http\Controllers\AgoraController;
-use App\Http\Controllers\LiveStreamController;
-use App\Http\Controllers\DeleteAccountRequestController;
-use App\Http\Controllers\WishlistController;
+use App\Http\Controllers\AboutSettingController;
 use App\Http\Controllers\ConstructionProgressController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\UserPaymentController;
+use App\Http\Controllers\LeadController;
+use App\Http\Controllers\ProjectNoticeController;
+use App\Http\Controllers\WishlistController;
+use App\Http\Controllers\InvestmentController;
+use App\Http\Controllers\AuthController;
 
 // ============================================================================
 // LEGACY ROUTES — Exactly mirror the old PHP API endpoints
 // These are used by the frontend via .env variables
 // ============================================================================
-
-// --- User Payment Dynamic Info ---
-Route::get('/user-payment-info', [UserPaymentController::class, 'getClientPaymentInfo']);
 
 // --- Projects: /projects.php?action=... ---
 Route::match(['get', 'post'], '/projects.php', [ProjectController::class, 'handleAction']);
@@ -49,9 +49,17 @@ Route::get('/reviews.php', [ReviewController::class, 'handleAction']);
 // --- Contact Form: /contact.php ---
 Route::post('/contact.php', [ContactController::class, 'handleContact']);
 
+// --- Wishlist: /get-favourites.php ---
+Route::match(['get', 'post'], '/get-favourites.php', function (Request $request) {
+    // Placeholder — will be implemented when wishlist logic is needed
+    return response()->json(["success" => true, "favourites" => []], 200);
+});
 
-// --- Account Delete Request ---
-Route::post('/delete-requests', [DeleteAccountRequestController::class, 'store']);
+// --- Account Delete Request: /account-delete-request.php ---
+Route::post('/account-delete-request.php', function (Request $request) {
+    // Placeholder — will be implemented when account delete logic is needed
+    return response()->json(["success" => true, "message" => "Delete request submitted."], 200);
+});
 
 
 // ============================================================================
@@ -59,16 +67,20 @@ Route::post('/delete-requests', [DeleteAccountRequestController::class, 'store']
 // ============================================================================
 
 // --- Users REST Routes ---
-Route::get('/login', function () {
-    return response()->json(['message' => 'Unauthenticated.'], 401);
-})->name('login');
-
 Route::post('/login', [UserController::class, 'authenticateUser']);
 Route::get('/users', [UserController::class, 'getAllUsers']);
 Route::get('/users/{id}/flats', [UserController::class, 'getUserFlats']);
 Route::get('/users/email/{email}', [UserController::class, 'getUserByEmail']);
 Route::get('/users/property/{propertyId}', [UserController::class, 'getUsersByProperty']);
 Route::get('/users/{id}', [UserController::class, 'getUserById']);
+// Route::get('/users/{id}/wishlist', function ($id) {
+//     return response()->json(["success" => true, "wishlist" => []], 200);
+// });
+
+// --- Leads REST Routes ---
+
+Route::post('/leads', [LeadController::class, 'store']);
+Route::get('/leads', [LeadController::class, 'index']);
 
 // --- Contacts REST Routes ---
 Route::post('/contacts', [ContactController::class, 'handleContact']);
@@ -88,17 +100,18 @@ Route::get('/reviews/{review}', [ReviewController::class, 'show']);
 
 Route::get('/progress', [ProgressController::class, 'index']);
 Route::get('/progress/{progress}', [ProgressController::class, 'show']);
+
+Route::get('/construction-progress', [ConstructionProgressController::class, 'index']);
+Route::get('/construction-progress/{id}', [ConstructionProgressController::class, 'show']);
+
+Route::get('/notifications', [NotificationController::class, 'index']);
+
 Route::get('/faqs', [FaqController::class, 'index']);
+Route::get('/about-settings', [AboutSettingController::class, 'index']);
 
 Route::get('/projects', [ProjectController::class, 'index']);
 Route::get('/projects/get-property-by-id', [ProjectController::class, 'getProjectById']);
 Route::get('/projects/{slug}', [ProjectController::class, 'show']);
-Route::get('/projects/{projectId}/notices', [\App\Http\Controllers\ProjectNoticeController::class, 'index']);
-Route::post('/projects/notices/{id}/view', [\App\Http\Controllers\ProjectNoticeController::class, 'recordView']);
-
-// Agora Public Routes
-Route::get('/agora/status', [AgoraController::class, 'getStatus']);
-Route::get('/agora/token', [AgoraController::class, 'getToken']);
 
 // ============================================================================
 // AUCTION ROUTES — Public endpoints
@@ -128,26 +141,12 @@ Route::post('/admin/login', [AdminAuthController::class, 'login']);
 // Brochure Leads (Public Route)
 Route::post('/brochure-leads', [App\Http\Controllers\BrochureLeadController::class, 'store']);
 
-// Live Streams (Public)
-Route::get('/live-streams', [LiveStreamController::class, 'index']);
-Route::get('/live-streams/{id}', [LiveStreamController::class, 'show']);
-Route::post('/live-streams/token', [LiveStreamController::class, 'generateToken']);
-Route::patch('/live-streams/{id}/viewers', [LiveStreamController::class, 'updateViewers']);
-
 // Admin Protected Routes
 use App\Http\Controllers\UploadController;
-use App\Http\Controllers\NotificationController;
-
-// Public notifications endpoint (no auth required)
-Route::get('/notifications', [NotificationController::class, 'index']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/upload', [UploadController::class, 'upload']);
     Route::post('/admin/logout', [AdminAuthController::class, 'logout']);
-
-    // Notifications
-    Route::post('/admin/notifications/send', [NotificationController::class, 'sendMessage']);
-    Route::delete('/admin/notifications/{id}', [NotificationController::class, 'destroy']);
     Route::get('/admin/user', function (Request $request) {
         return $request->user();
     });
@@ -177,25 +176,19 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/faqs/{id}', [App\Http\Controllers\FaqController::class, 'update']);
     Route::delete('/faqs/{id}', [App\Http\Controllers\FaqController::class, 'destroy']);
 
+    Route::post('/admin/about-settings', [AboutSettingController::class, 'update']);
+
     Route::get('/brochure-leads', [App\Http\Controllers\BrochureLeadController::class, 'index']);
     Route::post('/brochure-leads/export', [App\Http\Controllers\BrochureLeadController::class, 'export']);
-
-    Route::post('/project-notices', [\App\Http\Controllers\ProjectNoticeController::class, 'store']);
-    Route::delete('/project-notices/{id}', [\App\Http\Controllers\ProjectNoticeController::class, 'destroy']);
+    Route::post('/brochure-leads/mark-exported', [App\Http\Controllers\BrochureLeadController::class, 'markExported']);
 
     // Auction Admin Endpoints
     Route::get('/admin/get-all-auctions', [AuctionController::class, 'adminGetAllAuctions']);
-    Route::post('/admin/auctions/{id}/close', [AuctionController::class, 'closeAuction']);
     Route::get('/admin/get-auction-winners', [AuctionController::class, 'adminGetWinners']);
     
     // Auctions Admin REST
     Route::get('/admin/auctions', [AuctionController::class, 'adminGetAllAuctions']);
     Route::get('/admin/auctions/winners', [AuctionController::class, 'adminGetWinners']);
-
-    // Agora Admin Endpoints
-    Route::get('/admin/agora/token', [AgoraController::class, 'getAdminToken']);
-    Route::post('/admin/agora/start', [AgoraController::class, 'startStream']);
-    Route::post('/admin/agora/end', [AgoraController::class, 'endStream']);
 
     // Contact Admin Endpoints
     Route::get('/admin/get-all-contacts', [ContactController::class, 'getAllContacts']);
@@ -204,61 +197,53 @@ Route::middleware('auth:sanctum')->group(function () {
     // Contact Admin REST
     Route::get('/admin/contacts', [ContactController::class, 'getAllContacts']);
     Route::delete('/admin/contacts/{id}', [ContactController::class, 'deleteContact']);
-
-    // Live Streams (Admin)
-    Route::post('/live-streams', [LiveStreamController::class, 'store']);
-    Route::put('/live-streams/{id}/end', [LiveStreamController::class, 'end']);
-
-    // Account Delete Requests (Admin)
-    Route::get('/delete-requests', [DeleteAccountRequestController::class, 'index']);
-    Route::delete('/delete-requests/{id}', [DeleteAccountRequestController::class, 'destroy']);
-
-});
-
-// --- Wishlist (Uses Custom Base64 Token Middleware instead of Sanctum) ---
-Route::middleware([\App\Http\Middleware\VerifyCustomToken::class])->group(function () {
-    Route::get('/users/{userId}/wishlist', [WishlistController::class, 'index']);
-    Route::post('/users/{userId}/wishlist', [WishlistController::class, 'store']);
-    Route::delete('/users/{userId}/wishlist', [WishlistController::class, 'clear']);
-    Route::delete('/users/{userId}/wishlist/{propertyId}', [WishlistController::class, 'destroy']);
-
-    // Construction Progress
-    Route::get('/construction-progress', [ConstructionProgressController::class, 'index']);
-    Route::get('/construction-progress/{id}', [ConstructionProgressController::class, 'show']);
 });
 
 // ============================================================================
 // TPHL FORMS ROUTES
 // ============================================================================
+Route::get('/public-forms/{slug}', [App\Http\Controllers\ThplFormPublicController::class, 'show']);
+Route::post('/public-forms/{slug}/submit', [App\Http\Controllers\ThplFormPublicController::class, 'submit']);
+Route::post('/tphl-forms/register', [App\Http\Controllers\ThplFormAuthController::class, 'register']);
+Route::post('/tphl-forms/login', [App\Http\Controllers\ThplFormAuthController::class, 'login']);
 
-// Form User Auth
-Route::post('/tphl-forms/login', [\App\Http\Controllers\ThplFormAuthController::class, 'login']);
-
-// Protected Form Admin Routes
-Route::middleware('auth:form_users')->prefix('tphl-forms')->group(function () {
-    Route::post('/logout', [\App\Http\Controllers\ThplFormAuthController::class, 'logout']);
-    Route::get('/me', [\App\Http\Controllers\ThplFormAuthController::class, 'me']);
+Route::middleware('auth:form_users')->group(function () {
+    Route::post('/tphl-forms/logout', [App\Http\Controllers\ThplFormAuthController::class, 'logout']);
+    Route::get('/tphl-forms/me', [App\Http\Controllers\ThplFormAuthController::class, 'me']);
     
-    Route::apiResource('forms', \App\Http\Controllers\ThplFormController::class);
-    Route::get('forms/{id}/responses', [\App\Http\Controllers\ThplFormController::class, 'responses']);
-    Route::post('forms/{id}/responses/export', [\App\Http\Controllers\ThplFormController::class, 'exportResponses']);
+    Route::apiResource('tphl-forms/forms', App\Http\Controllers\ThplFormController::class);
+    Route::get('/tphl-forms/forms/{id}/responses', [App\Http\Controllers\ThplFormController::class, 'responses']);
+    Route::post('/tphl-forms/forms/{id}/responses/export', [App\Http\Controllers\ThplFormController::class, 'exportResponses']);
 });
 
-// Public Form Routes
-Route::get('/public-forms/{slug}', [\App\Http\Controllers\ThplFormPublicController::class, 'show']);
-Route::post('/public-forms/{slug}/submit', [\App\Http\Controllers\ThplFormPublicController::class, 'submit']);
-
 // ============================================================================
-// ERP INTEGRATION ROUTES
+// LEGACY ROUTES — Exactly mirror the old PHP API endpoints
+// These are used by the frontend via .env variables
 // ============================================================================
+// --- User Payment Dynamic Info ---
+Route::get('/user-payment-info', [UserPaymentController::class, 'getClientPaymentInfo']);
+Route::get('/project-expenses', [UserPaymentController::class, 'getProjectExpenses']);
 
-Route::middleware(\App\Http\Middleware\VerifyErpApiKey::class)->prefix('erp')->group(function () {
-    // Brochure Leads
-    Route::get('/brochure-leads', [\App\Http\Controllers\ErpIntegrationController::class, 'getBrochureLeads']);
-    Route::post('/brochure-leads/export', [\App\Http\Controllers\ErpIntegrationController::class, 'exportBrochureLeads']);
-    
-    // TPHL Forms
-    Route::get('/forms', [\App\Http\Controllers\ErpIntegrationController::class, 'getForms']);
-    Route::get('/forms/{id}/responses', [\App\Http\Controllers\ErpIntegrationController::class, 'getFormResponses']);
-    Route::post('/forms/{id}/responses/export', [\App\Http\Controllers\ErpIntegrationController::class, 'exportFormResponses']);
-});
+Route::post("/project-notices", [ProjectNoticeController::class, 'store']);
+Route::get("/projects/{projectId}/notices", [ProjectNoticeController::class, 'index']);
+Route::delete("/project-notices/{id}", [ProjectNoticeController::class, 'destroy']);
+
+
+Route::get("/users/{userId}/wishlist", [WishlistController::class, 'index']);
+Route::post("/users/{userId}/wishlist", [WishlistController::class, 'store']);
+Route::delete("/users/{userId}/wishlist/{propertyId}", [WishlistController::class, 'destroy']);
+
+
+Route::get("/users/{userId}/referral-details", [UserController::class, 'getReferralDetails']);
+
+
+Route::get('/investments', [InvestmentController::class, 'index']);
+Route::post('/investments', [InvestmentController::class, 'store']);
+Route::get('/investments/{id}', [InvestmentController::class, 'show']);
+
+Route::post('/register', [AuthController::class, 'register']);
+Route::post('/verify-otp', [AuthController::class, 'verifyOtp']);
+Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
+Route::delete('/users/{id}', [AuthController::class, 'delete']);
+
+Route::get('/guest-users', [UserController::class, 'getGuestUsers']);

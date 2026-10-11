@@ -27,3 +27,9 @@ p r e m i u m - b a c k e n d . z i p
  
 /backups/
 /dev-scripts/
+
+# Onboard Clients Generated CSV & Audit files
+/storage/app/json/*.csv
+/storage/app/json/*.md
+/brain/
+replace.php
