@@ -321,6 +321,7 @@ class ErpClientService
             $devChargePaid = 0;
             $emiPaid = 0;
             $totalServiceFee = 0;
+            $bulkEmiDiscount = 0;
 
             try {
                 $payments = DB::connection('erp_db')->table('lead_payments')
@@ -335,23 +336,29 @@ class ErpClientService
                 foreach ($payments as $p) {
                     if ($p->verification_status !== 'rejected') {
                         $amt = (float)$p->amount;
-                        $totalPaid += $amt;
-                        if ($p->payment_type === 'booking_money') $bookingMoneyPaid += $amt;
-                        if (in_array($p->payment_type, ['booking_money', 'registration', 'mutation_cost', 'land_share'])) {
-                            $landSharePaid += $amt;
+                        $isDisc = (!empty($p->is_emi_discount) && (int)$p->is_emi_discount === 1);
+                        if ($isDisc) {
+                            $bulkEmiDiscount += $amt;
+                        } else {
+                            $totalPaid += $amt;
+                            if ($p->payment_type === 'booking_money') $bookingMoneyPaid += $amt;
+                            if (in_array($p->payment_type, ['booking_money', 'registration', 'mutation_cost', 'land_share'])) {
+                                $landSharePaid += $amt;
+                            }
+                            if ($p->payment_type === 'development_charge') $devChargePaid += $amt;
+                            if (in_array($p->payment_type, ['emi', 'emi_due_settlement'])) {
+                                $emiPaid += $amt;
+                                $totalServiceFee += (float)($p->service_fee ?? 0);
+                            }
                         }
-                        if ($p->payment_type === 'development_charge') $devChargePaid += $amt;
-                        if (in_array($p->payment_type, ['emi', 'emi_due_settlement'])) {
-                            $emiPaid += $amt;
-                            $totalServiceFee += (float)($p->service_fee ?? 0);
-                        }
+                        $bulkEmiDiscount += (float)($p->bulk_emi_discount ?? 0);
                     }
                 }
             } catch (\Exception $e) {
                 \Log::warning("ErpClientService: Failed to fetch payments: " . $e->getMessage());
             }
 
-            $totalDue = max(0, $totalPayable - $totalPaid);
+            $totalDue = max(0, $totalPayable - $totalPaid - $bulkEmiDiscount);
 
             // Find onboard record for this booking/flat
             $onboard = $onboardRecords->first(function ($o) use ($booking) {
@@ -403,6 +410,8 @@ class ErpClientService
                 "partial_payment"      => number_format($totalPaid),
                 "due_payment"          => number_format($totalDue),
                 "discount"             => $discountAmount ? number_format($discountAmount) : '',
+                "approved_emi_discount"=> $bulkEmiDiscount ? number_format($bulkEmiDiscount) : '0',
+                "total_emi_discount_amount"=> $bulkEmiDiscount ? number_format($bulkEmiDiscount) : '0',
                 "emi_per_month"        => $matchedProp['emi_per_month'] ?? '',
                 "total_emi_paid"       => $emiPaid ? number_format($emiPaid) : ($matchedProp['total_emi_paid'] ?? ''),
                 "remaining_emi"        => $matchedProp['remaining_emi'] ?? '',
