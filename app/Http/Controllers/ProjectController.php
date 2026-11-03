@@ -333,31 +333,11 @@ class ProjectController extends Controller
      */
     private function buildSingleUnit($u, $id, $displayName, $numSqft, $formatImg, $mainImage)
     {
-        $beds = $u['bedrooms'] ?? null;
-        if (!$beds) {
-            if ($numSqft >= 2000) $beds = "4";
-            elseif ($numSqft >= 1200) $beds = "3";
-            elseif ($numSqft >= 800) $beds = "2";
-            else $beds = "1";
-        }
+        $beds = isset($u['bedrooms']) && $u['bedrooms'] !== '' && $u['bedrooms'] !== null ? (string)$u['bedrooms'] : '';
+        $baths = isset($u['bathrooms']) && $u['bathrooms'] !== '' && $u['bathrooms'] !== null ? (string)$u['bathrooms'] : '';
+        $balc = isset($u['balcony']) && $u['balcony'] !== '' && $u['balcony'] !== null ? (string)$u['balcony'] : '';
 
-        $baths = $u['bathrooms'] ?? null;
-        if (!$baths) {
-            if ($numSqft >= 2000) $baths = "4";
-            elseif ($numSqft >= 1200) $baths = "3";
-            else $baths = "2";
-        }
-
-        $balcony = $u['balcony'] ?? null;
-        if (!$balcony) {
-            if ($numSqft >= 2000) $balc = "3";
-            elseif ($numSqft >= 1200) $balc = "2";
-            else $balc = "1";
-        } else {
-            $balc = $balcony;
-        }
-
-        $planImg = !empty($u['floor_plan_image']) ? $formatImg($u['floor_plan_image']) : $mainImage;
+        $planImg = !empty($u['floor_plan_image']) ? $formatImg($u['floor_plan_image']) : (!empty($u['image']) ? $formatImg($u['image']) : $mainImage);
 
         return [
             'id' => (int)($u['id'] ?? $id),
@@ -366,9 +346,9 @@ class ProjectController extends Controller
             'flatNo' => (string)$displayName,
             'size' => number_format($numSqft) . " sqft",
             'sqft' => (int)$numSqft,
-            'bedrooms' => (string)$beds,
-            'bathrooms' => (string)$baths,
-            'balcony' => (string)$balc,
+            'bedrooms' => $beds,
+            'bathrooms' => $baths,
+            'balcony' => $balc,
             'status' => (string)($u['status'] ?? 'Available'),
             'price' => (string)($u['price'] ?? ''),
             'facing' => (string)($u['facing'] ?? 'South-East'),
@@ -384,7 +364,7 @@ class ProjectController extends Controller
         $units = [];
         $idCounter = 101;
 
-        $meta = $p['floor_wise_unit_meta'] ?? null;
+        $meta = $p['floor_wise_unit_meta'] ?? $p['units'] ?? null;
         if (is_string($meta)) {
             $meta = json_decode($meta, true);
         }
@@ -511,6 +491,7 @@ class ProjectController extends Controller
      */
     private function formatProjectSlug($p)
     {
+       
         if (!is_array($p)) {
             return $p;
         }
@@ -525,7 +506,6 @@ class ProjectController extends Controller
             return "{$baseUrl}/public/uploads/projects/" . ltrim($img, '/');
         };
 
-        // Format location string
         $locationStr = '';
         if (isset($p['location'])) {
             if (is_array($p['location'])) {
@@ -538,7 +518,6 @@ class ProjectController extends Controller
             $locationStr = $p['project_map_location'];
         }
 
-        // Extract images
         $images = [];
         if (!empty($p['images']) && is_array($p['images'])) {
             foreach ($p['images'] as $img) {
@@ -551,72 +530,135 @@ class ProjectController extends Controller
                 }
             }
         }
-        foreach (['image', 'image2', 'image3', 'map_image'] as $imgKey) {
+        foreach (['image', 'image2', 'image3'] as $imgKey) {
             if (!empty($p[$imgKey]) && is_string($p[$imgKey])) {
                 $url = $formatImg($p[$imgKey]);
                 if ($url && !in_array($url, $images)) $images[] = $url;
             }
         }
-
+        $image = $p['image'] ?? '';
+        $image2 = $p['image2'] ?? '';
+        $image3 = $p['image3'] ?? '';
         $mainImage = !empty($images) ? $images[0] : ($formatImg($p['image'] ?? null) ?? '');
         if (empty($images) && !empty($mainImage)) $images[] = $mainImage;
 
-        $image2 = !empty($p['image2']) ? $formatImg($p['image2']) : (isset($images[1]) ? $images[1] : $mainImage);
-        $image3 = !empty($p['image3']) ? $formatImg($p['image3']) : (isset($images[2]) ? $images[2] : $image2);
-        $mapImage = !empty($p['map_image']) ? $formatImg($p['map_image']) : (isset($images[3]) ? $images[3] : $mainImage);
-
         $units = $this->parseAllUnits($p, $formatImg, $mainImage);
         $amenities = $this->buildAmenitiesList($p, $formatImg);
-        $specifications = $this->buildSpecifications($p, $units);
+        $specifications = !empty($p['specifications']) && is_array($p['specifications'])
+            ? $p['specifications']
+            : $this->buildSpecifications($p, $units);
 
-        $brochure = !empty($p['brochure_link']) ? (str_starts_with($p['brochure_link'], 'http') ? $p['brochure_link'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochure_link'], '/')) : '';
-        $mapLink = !empty($p['map_link']) ? $p['map_link'] : (!empty($p['project_map_location']) ? $p['project_map_location'] : 'https://maps.google.com/?q=23.8759,90.3795');
+        // Location object
+        $locId = (int)($p['location_id'] ?? (is_array($p['location'] ?? null) ? ($p['location']['id'] ?? 1) : 1));
+        $locName = $locationStr ?: 'Bashundhara Residential Area, Dhaka';
+        $locAddress = !empty($p['location']['address']) ? $p['location']['address'] : ($p['project_map_location'] ?? $locName);
+        $locSlug = !empty($p['location']['slug']) ? $p['location']['slug'] : strtolower(trim(preg_replace('/[^A-Za-z0-9-]+/', '-', $locName), '-'));
 
-        $floorPlans = [];
-        foreach ($units as $u) {
-            $floorPlans[] = [
-                'title' => $u['name'],
-                'image' => $u['floor_plan_image'] ?: $mainImage,
-            ];
-        }
+        $locationObj = [
+            'id' => $locId,
+            'name' => $locName,
+            'address' => $locAddress,
+            'slug' => $locSlug,
+        ];
 
-        $beds = (int)($p['beds'] ?? ($units[0]['bedrooms'] ?? 3));
-        $size = (string)($units[0]['size'] ?? '1565 sqft');
-        $type = (string)($p['type'] ?? $p['types'] ?? 'Single Project');
-        $price = (string)($p['price'] ?? $p['price_range'] ?? '1 Crore - 2 Crore BDT');
-        $status = (string)($p['status'] ?? $p['project_sale_status'] ?? 'Ongoing');
+        // Community object
+        $comId = (int)($p['community_id'] ?? (is_array($p['community'] ?? null) ? ($p['community']['id'] ?? 1) : 1));
+        $comName = is_array($p['community'] ?? null) ? ($p['community']['name'] ?? '') : ($p['community'] ?? '');
+        if (empty($comName)) $comName = ($p['name'] ?? 'Premium') . ' Community';
+        $comSlug = strtolower(trim(preg_replace('/[^A-Za-z0-9-]+/', '-', $comName), '-'));
 
-        $data = [
+        $communityObj = [
+            'id' => $comId,
+            'name' => $comName,
+            'slug' => $comSlug,
+        ];
+
+        $front_road = $p['frontRoad']?? '';
+        $cargo_lift = $p['cargoLift'] ?? 0;
+        $rooftop_gardening = $p['rooftopGardening'] ?? 0;
+        $swimming_pool = $p['swimmingPool'] ?? 0;
+        $passenger_lift = $p['passengerLift'] ?? 0;
+        $convention = $p['convention'] ?? 0;
+        $car_parking = $p['carParking'] ?? 0;
+        $electricity_backup = $p['electricityBackup'] ?? $p['electricity_backup'] ?? 0;
+        $unit_per_floor = $p['unitPerFloor'];
+
+        $building_face      = (string)($p['buildingFace'] ?? '');
+        $suite_sizes        = (string)($p['suiteSizes'] ?? '');
+        $hotel_operation    = (string)($p['hotelOperation'] ?? '');
+        $construction_start = (string)($p['constructionStart'] ?? '');
+        $handover           = (string)($p['handover'] ?? '');
+        $delivery           = (string)($p['delivery'] ?? '');
+
+
+        $mapImage = !empty($p['mapImage']) ? $formatImg($p['mapImage']) : "";
+        $brochure = !empty($p['brochureLink']) ? (str_starts_with($p['brochureLink'], 'http') ? $p['brochureLink'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochureLink'], '/')) : '';
+
+        $price = $p['price_range'] ?? $p['price'] ?? '50 Lac - 1.2 Crore BDT';
+        $types = $p['types'] ?? $p['type'] ?? 'Single Project / Luxury Residential';
+        $saleStatus = $p['project_sale_status'] ?? $p['status'] ?? 'On Sale';
+
+        $property = [
             'id' => (int)($p['id'] ?? 0),
             'name' => (string)($p['name'] ?? ''),
             'slug' => (string)($p['slug'] ?? ''),
+            'types' => (string)$types,
+            'image'=>(string)$image,
+            'image2'=>(string)$image2,
+            'image3'=>(string)$image3,
+            'project_sale_status' => (string)$saleStatus,
+            'price_range' => (string)$price,
             'description' => $this->cleanDescription($p['description'] ?? ''),
-            'image' => $mainImage,
-            'image2' => $image2,
-            'image3' => $image3,
-            'mapImage' => $mapImage,
-            'fullLocation' => $locationStr,
-            'mapLink' => $mapLink,
-            'brochureLink' => $brochure,
-            'apartmentCount' => (string)($p['apartment_count'] ?? count($units)),
-            'specifications' => $specifications,
-            'amenities' => $amenities,
-            'units' => $units,
-            // Compatibility fields
-            'location' => $locationStr,
-            'beds' => $beds,
-            'size' => $size,
-            'type' => $type,
-            'price' => $price,
-            'status' => $status,
+            'location' => $locationObj,
+            'community' => $communityObj,
             'images' => array_values($images),
-            'floorPlans' => array_values($floorPlans),
+            'building_type' => (string)($p['buildingType'] ?? 'G+9'),
+            'plot_size' => (float)($p['plot_size'] ?? 5.0),
+            'block_no' => (string)($p['block_no'] ?? 'Block-C'),
+            'front_road' => $front_road,
+            'total_share' => (int)($p['total_share'] ?? count($units)),
+            'apartment_count' => (int)($p['apartmentCount'] ?? count($units)),
+            'unit_per_floor' => $unit_per_floor,
+            'passenger_lift' => $passenger_lift,
+            'cargo_lift' => $cargo_lift,
+            'car_parking' => $car_parking,
+            'rooftop_gardening' => $rooftop_gardening,
+            'electricity_backup' => $electricity_backup,
+            'convention' => $convention,
+            'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
+            'amenities' => array_values($amenities),
+            'specifications' => array_values($specifications),
+            'building_face' =>$building_face,
+            'suite_sizes'=>$suite_sizes,
+            'hotel_operation' =>$hotel_operation,
+            'construction_start'=>$construction_start,
+            'handover'=>$handover,
+            'delivery'=>$delivery,
+            'floor_wise_unit_meta' => array_values($units),
+            'units' => array_values($units),
+            'project_map_location' => (string)($p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
+            'map_link' => (string)($p['map_link'] ?? $p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
+            'map_image' => (string)$mapImage,
+            'latitude' => (string)($p['latitude'] ?? '23.8759'),
+            'longitude' => (string)($p['longitude'] ?? '90.3795'),
+            'brochure_link' => (string)$brochure,
+            'video_tour_url' => (string)($p['video_tour_url'] ?? ''),
+            'contact_phone' => (string)($p['contact_phone'] ?? '+8801700000000'),
+            'contact_email' => (string)($p['contact_email'] ?? 'sales@thepremiumhomesltd.com'),
+            'created_at' => !empty($p['created_at']) ? date('c', strtotime($p['created_at'])) : date('c'),
+            'updated_at' => !empty($p['updated_at']) ? date('c', strtotime($p['updated_at'])) : date('c'),
+            // Compatibility fields
+            'beds' => (int)($p['beds'] ?? ($units[0]['bedrooms'] ?? 3)),
+            'size' => (string)($units[0]['size'] ?? '1565 sqft'),
+            'type' => (string)$types,
+            'price' => (string)$price,
         ];
 
-        return array_merge([
+        return [
             'success' => true,
-            'project' => $data,
-        ], $data);
+            'message' => 'Property loaded successfully.',
+            'project' => $property,
+        ];
     }
 
     /**
@@ -707,6 +749,19 @@ class ProjectController extends Controller
         $types = $p['types'] ?? $p['type'] ?? 'Single Project / Luxury Residential';
         $saleStatus = $p['project_sale_status'] ?? $p['status'] ?? 'On Sale';
 
+        $specifications = !empty($p['specifications']) && is_array($p['specifications'])
+            ? $p['specifications']
+            : $this->buildSpecifications($p, $units);
+
+        $towers = null;
+
+        foreach ($specifications as $specification) {
+            if (isset($specification['label']) && $specification['label'] === 'Towers') {
+                $towers = $specification['value'];
+                break;
+            }
+        }
+
         $property = [
             'id' => (int)($p['id'] ?? 0),
             'name' => (string)($p['name'] ?? ''),
@@ -718,7 +773,7 @@ class ProjectController extends Controller
             'location' => $locationObj,
             'community' => $communityObj,
             'images' => array_values($images),
-            'building_type' => (string)($p['building_type'] ?? 'G+9'),
+            'building_type' => (string)($towers ?? $p['building_type'] ?? 'G+9'),
             'plot_size' => (float)($p['plot_size'] ?? 5.0),
             'block_no' => (string)($p['block_no'] ?? 'Block-C'),
             'front_road' => (string)($p['front_road'] ?? '40 Feet'),
@@ -733,6 +788,7 @@ class ProjectController extends Controller
             'convention' => (int)($p['convention'] ?? 0),
             'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
             'amenities' => array_values($amenities),
+            'specifications' => array_values($specifications),
             'floor_wise_unit_meta' => array_values($units),
             'units' => array_values($units),
             'project_map_location' => (string)($p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
@@ -887,8 +943,8 @@ class ProjectController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 $rawProject = $data;
-                while (is_array($rawProject) && isset($rawProject['property']) && is_array($rawProject['property'])) {
-                    $rawProject = $rawProject['property'];
+                while (is_array($rawProject) && (isset($rawProject['property']) || isset($rawProject['project'])) && (is_array($rawProject['property'] ?? null) || is_array($rawProject['project'] ?? null))) {
+                    $rawProject = $rawProject['property'] ?? $rawProject['project'];
                 }
                 if (is_array($rawProject) && isset($rawProject['data']) && is_array($rawProject['data'])) {
                     $rawProject = $rawProject['data'];
@@ -909,7 +965,7 @@ class ProjectController extends Controller
                         }
                     }
                 }
-
+                
                 if (is_array($rawProject) && isset($rawProject['id'])) {
                     return response()->json($this->formatPropertyDetailById($rawProject));
                 }
