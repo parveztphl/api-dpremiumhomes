@@ -29,6 +29,29 @@ class ThplFormAuthController extends Controller
         ]);
     }
 
+    public function register(Request $request)
+{
+    $request->validate([
+        'name' => 'required',
+        'email' => 'required|email|unique:form_users,email',
+        'password' => 'required',
+    ]);
+
+    $user = FormUser::create([
+        'name' => $request->name,
+        'email' => $request->email,
+        'password' => Hash::make($request->password),
+        'role' => 'admin',
+    ]);
+
+    $token = $user->createToken('form_admin_token')->plainTextToken;
+
+    return response()->json([
+        'user' => $user,
+        'token' => $token,
+    ], 201);
+}
+
     public function logout(Request $request)
     {
         ($request->user('form_users') ?? auth('form_users')->user())->currentAccessToken()->delete();

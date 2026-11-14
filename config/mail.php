@@ -96,8 +96,20 @@ return [
             ],
             'retry_after' => 60,
         ],
+        'form_smtp' => [
+        'transport' => 'smtp',
+        'host' => env('FORM_MAIL_HOST'),
+        'port' => env('FORM_MAIL_PORT', 465),
+        'encryption' => env('FORM_MAIL_ENCRYPTION', 'ssl'),
+        'username' => env('FORM_MAIL_USERNAME'),
+        'password' => env('FORM_MAIL_PASSWORD'),
+        'timeout' => null,
+        'local_domain' => env('MAIL_EHLO_DOMAIN'),
+    ],
 
     ],
+        // TPHL Form mailer
+    
 
     /*
     |--------------------------------------------------------------------------

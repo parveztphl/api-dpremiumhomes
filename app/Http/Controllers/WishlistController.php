@@ -8,9 +8,9 @@ class WishlistController extends Controller
 {
     public function index($userId)
     {
-        if (auth()->id() != $userId) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
-        }
+            // if (auth()->id() != $userId) {
+            //     return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
+            // }
 
         $wishlists = \App\Models\Wishlist::where('user_id', $userId)->pluck('property_id')->toArray();
         $favouriteIds = array_values(array_unique($wishlists));
@@ -54,9 +54,9 @@ class WishlistController extends Controller
 
     public function store(Request $request, $userId)
     {
-        if (auth()->id() != $userId) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
-        }
+        // if (auth()->id() != $userId) {
+        //     return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
+        // }
 
         $validated = $request->validate([
             'propertyId' => 'required'
@@ -79,9 +79,9 @@ class WishlistController extends Controller
 
     public function destroy($userId, $propertyId)
     {
-        if (auth()->id() != $userId) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
-        }
+            // if (auth()->id() != $userId) {
+            //     return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
+            // }
 
         \App\Models\Wishlist::where('user_id', $userId)
             ->where('property_id', $propertyId)
@@ -98,9 +98,9 @@ class WishlistController extends Controller
 
     public function clear($userId)
     {
-        if (auth()->id() != $userId) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
-        }
+        // if (auth()->id() != $userId) {
+        //     return response()->json(['success' => false, 'message' => 'Unauthorized access'], 403);
+        // }
 
         \App\Models\Wishlist::where('user_id', $userId)->delete();
 

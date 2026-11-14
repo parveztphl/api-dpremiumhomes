@@ -223,36 +223,12 @@ class ErpClientService
 
         // 1. Get bookings from ERP DB if leadId exists
         $bookings = collect();
-        if ($leadId || $phone) {
+        if ($leadId) {
             try {
-                $allLeadIds = [];
-                if ($leadId) {
-                    $allLeadIds[] = (int)$leadId;
-                }
-                if (!empty($phone)) {
-                    $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
-                    if (strlen($cleanPhone) >= 8) {
-                        $phoneLeads = DB::connection('erp_db')->table('leads')
-                            ->where(function ($q) use ($cleanPhone) {
-                                $q->where('phone', 'like', '%' . substr($cleanPhone, -8) . '%')
-                                  ->orWhere('phone_number', 'like', '%' . substr($cleanPhone, -8) . '%');
-                            })
-                            ->pluck('id')
-                            ->toArray();
-                        if (!empty($phoneLeads)) {
-                            $allLeadIds = array_unique(array_merge($allLeadIds, array_map('intval', $phoneLeads)));
-                        }
-                    }
-                }
-
                 $bookings = DB::connection('erp_db')->table('lead_bookings')
-                    ->whereIn('lead_id', $allLeadIds)
+                    ->where('lead_id', (int)$leadId)
                     ->whereNull('deleted_at')
-                    ->whereNotIn('booking_status', ['cancelled', 'refunded'])
-                    ->where(function($q) {
-                        $q->whereNull('landshare_status')
-                          ->orWhere('landshare_status', '!=', 'cancelled');
-                    })
+                    ->where('booking_status', '!=', 'cancelled')
                     ->get();
             } catch (\Exception $e) {
                 \Log::warning("ErpClientService: Failed to get bookings for lead $leadId: " . $e->getMessage());
@@ -394,12 +370,10 @@ class ErpClientService
             $matchedProp = null;
             if ($matchedStaticUser && !empty($matchedStaticUser['savedProperties'])) {
                 $matchedProp = collect($matchedStaticUser['savedProperties'])->first(function ($sp) use ($project, $flat) {
-                    $spFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $sp['flatNo'] ?? ''));
-                    $flatName = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $flat->flat_name ?? ''));
-                    if ($spFlat && $flatName && $spFlat === $flatName) {
+                    if ($project && strtolower(trim($sp['name'] ?? '')) === strtolower(trim($project->name ?? ''))) {
                         return true;
                     }
-                    if (!$spFlat && !$flatName && $project && strtolower(trim($sp['name'] ?? '')) === strtolower(trim($project->name ?? ''))) {
+                    if ($flat && strtoupper(preg_replace('/[^A-Z0-9]/i', '', $sp['flatNo'] ?? '')) === strtoupper(preg_replace('/[^A-Z0-9]/i', '', $flat->flat_name ?? ''))) {
                         return true;
                     }
                     return false;

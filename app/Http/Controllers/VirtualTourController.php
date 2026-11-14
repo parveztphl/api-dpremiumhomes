@@ -119,4 +119,24 @@ class VirtualTourController extends Controller
         $virtualTour->delete();
         return response()->json(["success" => true]);
     }
+
+    public function getVrExperiences()
+{
+    $tours = VirtualTour::all();
+
+    $data = $tours->map(function ($item) {
+        return [
+            'id'           => $item->id,
+            'project_name' => $item->title,
+            'location'     => $item->tag ?? $item->description ?? '',
+            'link'         => $item->link ?? '',
+        ];
+    });
+
+    return response()->json([
+        'success' => true,
+        'data'    => $data,
+    ]);
+}
+
 }

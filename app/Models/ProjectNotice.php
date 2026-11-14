@@ -20,4 +20,9 @@ class ProjectNotice extends Model
     {
         return $this->hasMany(ProjectNoticeView::class);
     }
+
+    public function reactions()
+    {
+        return $this->hasMany(ProjectNoticeReaction::class);
+    }
 }

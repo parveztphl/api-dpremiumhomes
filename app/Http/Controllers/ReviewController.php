@@ -100,4 +100,25 @@ class ReviewController extends Controller
         $review->delete();
         return response()->json(["success" => true]);
     }
+
+    public function getClientReviews()
+{
+    $reviews = Review::all();
+
+    $data = $reviews->map(function ($item) {
+        return [
+            'id'          => $item->id,
+            'client_name' => $item->name,
+            'profession'  => $item->role,
+            'video_title' => $item->review ?? $item->project ?? '',
+            'video_link'  => $item->videoUrl ?? '',
+        ];
+    });
+
+    return response()->json([
+        'success' => true,
+        'data'    => $data,
+    ]);
+}
+
 }

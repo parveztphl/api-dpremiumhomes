@@ -52,4 +52,19 @@ class BrochureLeadController extends Controller
             'leads' => $leads
         ]);
     }
+
+        public function markExported(Request $request)
+    {
+        $request->validate([
+            'ids' => 'required|array',
+            'ids.*' => 'integer|exists:brochure_leads,id',
+        ]);
+
+        BrochureLead::whereIn('id', $request->ids)->update(['is_exported' => true]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Leads marked as exported successfully'
+        ]);
+    }
 }

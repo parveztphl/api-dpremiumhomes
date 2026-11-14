@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\ThplForm;
 use App\Models\ThplFormResponse;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Storage;
 
 class ThplFormController extends Controller
 {
@@ -150,5 +151,68 @@ class ThplFormController extends Controller
             ->update(['is_exported' => true]);
 
         return response()->json(['message' => 'Marked as exported successfully']);
+    }
+
+    public function downloadFile(Request $request, $responseId)
+    {
+        $user = $request->user('form_users') ?? auth('form_users')->user();
+        
+        $response = ThplFormResponse::with('form')->findOrFail($responseId);
+        
+        if (!$response->form || $response->form->form_user_id !== $user->id) {
+            abort(403, 'Unauthorized access to this file.');
+        }
+
+        $fieldKey = $request->query('field');
+        $data = $response->data_json ?? [];
+        
+        $fileInfo = null;
+        if ($fieldKey && isset($data[$fieldKey]) && is_array($data[$fieldKey]) && isset($data[$fieldKey]['path'])) {
+            $fileInfo = $data[$fieldKey];
+        } else {
+            $requestedPath = $request->query('path');
+            foreach ($data as $k => $val) {
+                if (is_array($val) && isset($val['path'])) {
+                    if (!$requestedPath || $val['path'] === $requestedPath) {
+                        $fileInfo = $val;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!$fileInfo || empty($fileInfo['path'])) {
+            return response()->json(['message' => 'File not found in response record.'], 404);
+        }
+
+        $path = $fileInfo['path'];
+        $fileName = $fileInfo['name'] ?? 'document.pdf';
+        
+        $cleanPath = ltrim(str_replace(['../', '..\\'], '', $path), '/');
+        if (str_starts_with($cleanPath, 'storage/')) {
+            $cleanPath = substr($cleanPath, 8);
+        }
+
+        $disk = 'public';
+        if (!Storage::disk($disk)->exists($cleanPath)) {
+            if (Storage::disk('local')->exists($cleanPath)) {
+                $disk = 'local';
+            } else {
+                return response()->json(['message' => 'File does not exist on server storage.'], 404);
+            }
+        }
+
+        $mime = Storage::disk($disk)->mimeType($cleanPath) ?: 'application/octet-stream';
+        $fileContent = Storage::disk($disk)->get($cleanPath);
+        
+        $action = $request->query('action', 'download');
+        $disposition = $action === 'view' ? 'inline' : 'attachment';
+
+        return response($fileContent, 200, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => $disposition . '; filename="' . rawurlencode($fileName) . '"',
+            'Access-Control-Expose-Headers' => 'Content-Disposition',
+            'Cache-Control' => 'no-cache, private',
+        ]);
     }
 }

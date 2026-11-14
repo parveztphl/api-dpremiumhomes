@@ -22,6 +22,7 @@ use App\Http\Controllers\ProjectNoticeController;
 use App\Http\Controllers\WishlistController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ConsultationBookingController;
 
 // ============================================================================
 // LEGACY ROUTES — Exactly mirror the old PHP API endpoints
@@ -214,6 +215,7 @@ Route::middleware('auth:form_users')->group(function () {
     Route::apiResource('tphl-forms/forms', App\Http\Controllers\ThplFormController::class);
     Route::get('/tphl-forms/forms/{id}/responses', [App\Http\Controllers\ThplFormController::class, 'responses']);
     Route::post('/tphl-forms/forms/{id}/responses/export', [App\Http\Controllers\ThplFormController::class, 'exportResponses']);
+    Route::get('/tphl-forms/responses/{responseId}/file', [App\Http\Controllers\ThplFormController::class, 'downloadFile']);
 });
 
 // ============================================================================
@@ -227,6 +229,8 @@ Route::get('/project-expenses', [UserPaymentController::class, 'getProjectExpens
 Route::post("/project-notices", [ProjectNoticeController::class, 'store']);
 Route::get("/projects/{projectId}/notices", [ProjectNoticeController::class, 'index']);
 Route::delete("/project-notices/{id}", [ProjectNoticeController::class, 'destroy']);
+Route::post("/project-notices/{id}/reaction", [ProjectNoticeController::class, 'react']);
+Route::post("/project-notices/{id}/view", [ProjectNoticeController::class, 'recordView']);
 
 
 Route::get("/users/{userId}/wishlist", [WishlistController::class, 'index']);
@@ -247,3 +251,99 @@ Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
 Route::delete('/users/{id}', [AuthController::class, 'delete']);
 
 Route::get('/guest-users', [UserController::class, 'getGuestUsers']);
+
+// Construction Progress API
+Route::get('/constructions/projects-progress',[ConstructionProgressController::class,'getAllProjectsProgress']);
+Route::get('/constructions/projects-progress/{slug}',[ConstructionProgressController::class,'getSingleProjectProgress']);
+
+Route::get('/user-project-progress', function (Request $request) {
+    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-user-project-progress.php', $request->query())->json();
+});
+
+Route::get('/single-project', function (Request $request) {
+    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-single-project.php', $request->query())->json();
+});
+
+Route::get('/cameras', function (Request $request) {
+    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-all-cameras.php', $request->query())->json();
+});
+
+
+Route::get('/client-reviews', [ReviewController::class, 'getClientReviews']);
+Route::get('/vr-experiences', [VirtualTourController::class, 'getVrExperiences']);
+
+Route::get('/all-projects', function (Request $request) {
+    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-all-projects.php', $request->query())->json();
+});
+
+
+// 1. User Payments API (GET)
+Route::get('/user-payments', function (Request $request) {
+    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-user-payments.php', $request->query())->json();
+});
+// 2. Update User Data API (POST)
+Route::post('/update-user-data', function (Request $request) {
+    
+    if ($request->hasFile('image')) {
+        $file = $request->file('image');
+        return Http::attach('image', file_get_contents($file->getRealPath()), $file->getClientOriginalName())
+            ->post('https://thepremiumhomesltd.com/TPHL-ERP/api-update-user-data.php', $request->except('image'))
+            ->json();
+    }
+    
+    return Http::post('https://thepremiumhomesltd.com/TPHL-ERP/api-update-user-data.php', $request->all())->json();
+});
+
+ Route::get('/get-brochure-leads', [App\Http\Controllers\BrochureLeadController::class, 'index']);
+
+
+Route::post('/consultancy-bookings', [ConsultationBookingController::class, 'createConsultancyBooking']);
+Route::get('/consultancy-bookings', [ConsultationBookingController::class, 'getConsultancyBooking']);
+
+
+
+$erpUrl = env('ERP_SYSTEM_URL', 'https://thepremiumhomesltd.com/TPHL-ERP');
+Route::prefix('polls')->group(function () use ($erpUrl) {
+    
+    Route::post('/', function (Request $request) use ($erpUrl) {
+        $http = Http::asMultipart();
+        if ($request->hasFile('image')) {
+            $file = $request->file('image');
+            $http->attach('image', file_get_contents($file->getRealPath()), $file->getClientOriginalName());
+        }
+        $data = $request->input('data');
+        if (is_array($data)) $data = json_encode($data);
+        $res = $http->post("{$erpUrl}/api/polls", ['data' => $data]);
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::get('/', function (Request $request) use ($erpUrl) {
+        $res = Http::get("{$erpUrl}/api/polls", $request->query());
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::get('/{id}', function (Request $request, $id) use ($erpUrl) {
+        $res = Http::get("{$erpUrl}/api/polls/{$id}", $request->query());
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::get('/project/{projectId}', function (Request $request, $projectId) use ($erpUrl) {
+        $res = Http::get("{$erpUrl}/api/polls/project/{$projectId}", $request->query());
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::post('/vote', function (Request $request) use ($erpUrl) {
+        $res = Http::post("{$erpUrl}/api/polls/vote", $request->all());
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::post('/update/{id}', function (Request $request, $id) use ($erpUrl) {
+        $res = Http::post("{$erpUrl}/api/polls/update/{$id}", $request->all());
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+    
+    Route::post('/delete/{id}', function ($id) use ($erpUrl) {
+        $res = Http::post("{$erpUrl}/api/polls/delete/{$id}");
+        return response($res->body(), $res->status())->header('Content-Type', 'application/json');
+    });
+});

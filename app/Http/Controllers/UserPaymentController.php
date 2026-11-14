@@ -106,13 +106,7 @@ class UserPaymentController extends Controller
                         foreach ($resData['data'] as $dataItem) {
                             if (!empty($dataItem['bookings']) && is_array($dataItem['bookings'])) {
                                 foreach ($dataItem['bookings'] as $b) {
-                                    $exists = false;
-                                    foreach ($allBookings as $existingB) {
-                                        if ($existingB['booking_id'] == $b['booking_id']) {
-                                            $exists = true; break;
-                                        }
-                                    }
-                                    if (!$exists) $allBookings[] = $b;
+                                    $allBookings[] = $b;
                                 }
                             }
                         }
@@ -130,31 +124,6 @@ class UserPaymentController extends Controller
                     "raw_response" => $rawBodyLast
                 ]);
             }
-
-            // Filter out cancelled or refunded bookings (e.g. old cancelled bookings for the same flat)
-            $validBookings = [];
-            foreach ($allBookings as $bk) {
-                $bkId = $bk['booking_id'] ?? null;
-                $isInvalid = false;
-                if ($bkId) {
-                    try {
-                        $bkRow = \Illuminate\Support\Facades\DB::connection('erp_db')->table('lead_bookings')
-                            ->where('id', $bkId)
-                            ->first();
-                        if ($bkRow) {
-                            $bStatus = strtolower($bkRow->booking_status ?? '');
-                            $lsStatus = strtolower($bkRow->landshare_status ?? '');
-                            if (in_array($bStatus, ['cancelled', 'refunded']) || $lsStatus === 'cancelled' || !empty($bkRow->deleted_at)) {
-                                $isInvalid = true;
-                            }
-                        }
-                    } catch (\Exception $e) {}
-                }
-                if (!$isInvalid) {
-                    $validBookings[] = $bk;
-                }
-            }
-            $allBookings = $validBookings;
 
             // Enrich bookings with live ERP database discount and due adjustments
             foreach ($allBookings as &$booking) {
@@ -335,29 +304,8 @@ class UserPaymentController extends Controller
                     $sProj = strtolower(trim($sp['name'] ?? ''));
                     $bFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $b['project_info']['flat_name'] ?? ''));
                     $sFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $sp['flatNo'] ?? ''));
-                    
-                    // Priority 1: Match by flat number
-                    if ($bFlat && $sFlat) {
-                        if ($bFlat === $sFlat) {
-                            if ($bProj && $sProj) {
-                                return $bProj === $sProj;
-                            }
-                            return true;
-                        }
-                        return false;
-                    }
-                    
-                    // Priority 2: If flat number not available on either, match by project
-                    if ($bProj && $sProj) {
-                        return $bProj === $sProj;
-                    }
-                    
-                    return false;
-                });
-
-                if (!$matchedBk && count($allBookings) === 1 && count($dynamicSavedProps) === 1) {
-                    $matchedBk = $allBookings[0];
-                }
+                    return ($bProj && $bProj === $sProj) || ($bFlat && $bFlat === $sFlat);
+                }) ?? ($allBookings[0] ?? null);
 
                 if ($matchedBk) {
                     $pInfo = $matchedBk['payment_info'] ?? [];
