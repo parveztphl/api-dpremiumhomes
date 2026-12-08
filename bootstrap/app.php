@@ -15,6 +15,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'fcm.php',
         ]);
+        $middleware->alias([
+            'auth.bearer' => \App\Http\Middleware\VerifyCustomToken::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

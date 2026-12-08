@@ -36,22 +36,26 @@ class UserController extends Controller
     {
         $action = $request->query('action', '') ?: $request->input('action', '');
 
-        switch ($action) {
-            case 'authenticate-user':
-                return $this->authenticateUser($request);
-            case 'get-all-users':
-                return $this->getAllUsers();
-            case 'get-user-by-id':
-                return $this->getUserById($request);
-            case 'get-user-by-email':
-                return $this->getUserByEmail($request);
-            case 'get-users-by-property':
-                return $this->getUsersByProperty($request);
-            case 'get-user-flats':
-                return $this->getUserFlats($request);
-            default:
-                return $this->respond(["success" => false, "message" => "Invalid action specified!"]);
+        if ($action === 'authenticate-user') {
+            return $this->authenticateUser($request);
         }
+
+        return app(\App\Http\Middleware\VerifyCustomToken::class)->handle($request, function ($req) use ($action) {
+            switch ($action) {
+                case 'get-all-users':
+                    return $this->getAllUsers();
+                case 'get-user-by-id':
+                    return $this->getUserById($req);
+                case 'get-user-by-email':
+                    return $this->getUserByEmail($req);
+                case 'get-users-by-property':
+                    return $this->getUsersByProperty($req);
+                case 'get-user-flats':
+                    return $this->getUserFlats($req);
+                default:
+                    return $this->respond(["success" => false, "message" => "Invalid action specified!"]);
+            }
+        });
     }
 
     public function authenticateUser(Request $request)

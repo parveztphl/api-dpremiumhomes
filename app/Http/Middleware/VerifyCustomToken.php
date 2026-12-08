@@ -2,16 +2,20 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Auth;
-use App\Models\User;
+use Laravel\Sanctum\PersonalAccessToken;
+use Symfony\Component\HttpFoundation\Response;
 
 class VerifyCustomToken
 {
     /**
      * Handle an incoming request.
+     *
+     * Supports both Laravel Sanctum bearer tokens (MySQL users & admins)
+     * and legacy ERP base64 JSON bearer tokens.
      *
      * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
      */
@@ -20,37 +24,79 @@ class VerifyCustomToken
         $token = $request->bearerToken();
 
         if (!$token) {
-            return response()->json(['message' => 'Unauthenticated.'], 401);
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthenticated. Bearer token is required.',
+            ], 401);
         }
 
-        try {
-            // The token is a base64 encoded JSON string
-            $decoded = json_decode(base64_decode($token), true);
+        // 1. Try Laravel Sanctum personal access token first (format: "<id>|<plainTextToken>")
+        if (str_contains($token, '|')) {
+            $accessToken = PersonalAccessToken::findToken($token);
+            if ($accessToken) {
+                if ($accessToken->expires_at && $accessToken->expires_at->isPast()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Token expired.',
+                    ], 401);
+                }
 
-            if (!$decoded || !isset($decoded['id'])) {
-                return response()->json(['message' => 'Invalid token.'], 401);
+                $tokenable = $accessToken->tokenable;
+                if (!$tokenable) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Invalid token.',
+                    ], 401);
+                }
+
+                $accessToken->forceFill(['last_used_at' => now()])->save();
+
+                if (method_exists($tokenable, 'withAccessToken')) {
+                    $tokenable->withAccessToken($accessToken);
+                }
+
+                Auth::setUser($tokenable);
+                $request->setUserResolver(fn () => $tokenable);
+
+                return $next($request);
             }
 
-            if (isset($decoded['exp']) && $decoded['exp'] < time()) {
-                return response()->json(['message' => 'Token expired.'], 401);
-            }
-
-            // Create a mock user in memory so auth()->id() works in controllers
-            $user = new User();
-            $user->id = $decoded['id'];
-            if (isset($decoded['email'])) {
-                $user->email = $decoded['email'];
-            }
-            if (isset($decoded['name'])) {
-                $user->name = $decoded['name'];
-            }
-
-            // Set the authenticated user for this request lifecycle
-            Auth::setUser($user);
-
-        } catch (\Exception $e) {
-            return response()->json(['message' => 'Invalid token format.'], 401);
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid token.',
+            ], 401);
         }
+
+        // 2. Fallback: legacy ERP base64-encoded JSON token
+        // ponytail: unsigned base64 token kept for ERP backwards compatibility; upgrade to HMAC/Sanctum when ERP clients re-login
+        $raw = base64_decode($token, true);
+        $decoded = $raw !== false ? json_decode($raw, true) : null;
+
+        if (!is_array($decoded) || empty($decoded['id'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid token.',
+            ], 401);
+        }
+
+        if (isset($decoded['exp']) && $decoded['exp'] < time()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Token expired.',
+            ], 401);
+        }
+
+        $user = new User();
+        $user->id = $decoded['id'];
+        if (isset($decoded['email'])) {
+            $user->email = $decoded['email'];
+        }
+        if (isset($decoded['name'])) {
+            $user->name = $decoded['name'];
+        }
+
+        Auth::setUser($user);
+        $request->setUserResolver(fn () => $user);
 
         return $next($request);
     }
