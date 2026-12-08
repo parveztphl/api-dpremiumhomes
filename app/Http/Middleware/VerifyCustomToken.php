@@ -6,11 +6,14 @@ use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
 
 class VerifyCustomToken
 {
+    private const LEGACY_TOKEN_TTL = 7 * 24 * 60 * 60;
+
     /**
      * Handle an incoming request.
      *
@@ -86,6 +89,13 @@ class VerifyCustomToken
             ], 401);
         }
 
+        if (self::isLegacyTokenRevoked($token, $decoded)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Token has been revoked.',
+            ], 401);
+        }
+
         $user = new User();
         $user->id = $decoded['id'];
         if (isset($decoded['email'])) {
@@ -99,5 +109,38 @@ class VerifyCustomToken
         $request->setUserResolver(fn () => $user);
 
         return $next($request);
+    }
+
+    public static function revokeLegacyToken(string $token, array $decoded, bool $allDevices = false): void
+    {
+        $ttl = isset($decoded['exp'])
+            ? max(1, (int) $decoded['exp'] - time())
+            : self::LEGACY_TOKEN_TTL;
+
+        Cache::put('revoked_legacy_token:' . hash('sha256', $token), true, $ttl);
+
+        if ($allDevices && !empty($decoded['id'])) {
+            Cache::put('revoked_legacy_user:' . $decoded['id'], microtime(true), self::LEGACY_TOKEN_TTL);
+        }
+    }
+
+    private static function isLegacyTokenRevoked(string $token, array $decoded): bool
+    {
+        if (Cache::has('revoked_legacy_token:' . hash('sha256', $token))) {
+            return true;
+        }
+
+        $revokedAt = Cache::get('revoked_legacy_user:' . $decoded['id']);
+        if ($revokedAt !== null) {
+            $issuedAt = isset($decoded['iat'])
+                ? (float) $decoded['iat']
+                : (isset($decoded['exp']) ? (float) ((int) $decoded['exp'] - self::LEGACY_TOKEN_TTL) : 0.0);
+
+            if ($issuedAt <= (float) $revokedAt) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

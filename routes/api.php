@@ -72,6 +72,7 @@ Route::middleware('auth.bearer')->group(function () {
 Route::post('/login', [UserController::class, 'authenticateUser']);
 
 Route::middleware('auth.bearer')->group(function () {
+    Route::post('/logout', [UserController::class, 'logout']);
     Route::get('/users', [UserController::class, 'getAllUsers']);
     Route::get('/users/{id}/flats', [UserController::class, 'getUserFlats']);
     Route::get('/users/email/{email}', [UserController::class, 'getUserByEmail']);

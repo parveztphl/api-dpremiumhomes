@@ -318,6 +318,7 @@ class UserController extends Controller
                 'id' => $authenticatedUser['id'],
                 'email' => $authenticatedUser['email'],
                 'name' => $authenticatedUser['name'],
+                'iat' => microtime(true),
                 'exp' => time() + (7 * 24 * 60 * 60)
             ]));
 
@@ -547,6 +548,7 @@ class UserController extends Controller
                     'id' => $authenticatedUser['id'] ?? null,
                     'email' => $authenticatedUser['email'] ?? null,
                     'name' => $authenticatedUser['name'] ?? null,
+                    'iat' => microtime(true),
                     'exp' => time() + (7 * 24 * 60 * 60)
                 ]));
 
@@ -889,6 +891,34 @@ class UserController extends Controller
             "referred_clients_count" => $referred_clients_count,
             "pending_referrals_count" => $pending_referrals_count,
             "transactions" => $transactions
+        ]);
+    }
+
+    public function logout(Request $request)
+    {
+        $allDevices = $request->boolean('all_devices', false);
+        $token = $request->bearerToken();
+
+        if ($token && str_contains($token, '|')) {
+            $user = $request->user();
+            if ($allDevices) {
+                $user?->tokens()->delete();
+            } else {
+                $user?->currentAccessToken()?->delete();
+            }
+        } elseif ($token) {
+            $raw = base64_decode($token, true);
+            $decoded = $raw !== false ? json_decode($raw, true) : null;
+            if (is_array($decoded)) {
+                \App\Http\Middleware\VerifyCustomToken::revokeLegacyToken($token, $decoded, $allDevices);
+            }
+        }
+
+        return $this->respond([
+            'success' => true,
+            'message' => $allDevices
+                ? 'Logged out from all devices successfully.'
+                : 'Logged out successfully.',
         ]);
     }
 }
