@@ -13,7 +13,6 @@ use Laravel\Sanctum\HasApiTokens;
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasApiTokens, HasFactory, Notifiable;
     use HasApiTokens, HasFactory, Notifiable, HasUuids;
 
     /**
@@ -37,7 +36,10 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'name',
+        'avatar',
         'email',
+        'google_id',
+        'facebook_id',
         'phone',
         'password',
         'is_client',

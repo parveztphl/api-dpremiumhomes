@@ -22,6 +22,7 @@ use App\Http\Controllers\ProjectNoticeController;
 use App\Http\Controllers\WishlistController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\SocialAuthController;
 use App\Http\Controllers\ConsultationBookingController;
 
 // ============================================================================
@@ -234,6 +235,7 @@ Route::post('/investments', [InvestmentController::class, 'store']);
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/verify-otp', [AuthController::class, 'verifyOtp']);
 Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
+Route::post('/auth/social-login', [SocialAuthController::class, 'login'])->middleware('throttle:20,1');
 
 // Construction Progress API
 Route::get('/constructions/projects-progress',[ConstructionProgressController::class,'getAllProjectsProgress']);
