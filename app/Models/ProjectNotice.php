@@ -13,8 +13,27 @@ class ProjectNotice extends Model
         'project_id',
         'title',
         'description',
-        'image'
+        'image',
+        'is_pinned',
+        'author_name',
+        'author_role',
     ];
+
+    protected $casts = [
+        'is_pinned' => 'boolean',
+    ];
+
+    protected $appends = [
+        'author',
+    ];
+
+    public function getAuthorAttribute(): array
+    {
+        return [
+            'name' => $this->author_name ?: 'The Premium Homes Management',
+            'role' => $this->author_role ?: 'Management',
+        ];
+    }
 
     public function views()
     {

@@ -9,4 +9,10 @@ class VirtualTour extends Model
 {
     use HasFactory;
     protected $guarded = [];
+
+    protected $casts = [
+        'project_id' => 'integer',
+        'status'     => 'boolean',
+        'reverse'    => 'boolean',
+    ];
 }

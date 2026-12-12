@@ -40,7 +40,7 @@ class ProjectNoticeController extends Controller
                 $query->where('project_id', $projectId);
             }
 
-            $notices = $query->orderBy('created_at', 'asc')->get();
+            $notices = $query->orderByDesc('is_pinned')->orderByDesc('created_at')->get();
 
             if ($userId) {
                 $userReactions = ProjectNoticeReaction::whereIn('project_notice_id', $notices->pluck('id'))
@@ -80,7 +80,11 @@ class ProjectNoticeController extends Controller
             'project_id'  => 'required|integer',
             'title'       => 'nullable|string|max:255',
             'description' => 'required|string',
-            'image'       => 'nullable|image|max:5120'
+            'image'       => 'nullable|image|max:5120',
+            'is_pinned'   => 'nullable|boolean',
+            'author_name' => 'nullable|string|max:255',
+            'author'      => 'nullable|string|max:255',
+            'author_role' => 'nullable|string|max:100',
         ]);
 
         $imagePath = null;
@@ -91,11 +95,23 @@ class ProjectNoticeController extends Controller
             $imagePath = '/uploads/project_notices/' . $filename;
         }
 
+        $authorName = trim((string) (
+            $request->input('author_name')
+            ?? (is_string($request->input('author')) ? $request->input('author') : null)
+            ?? $request->user()?->name
+            ?? ''
+        )) ?: 'The Premium Homes Management';
+
+        $authorRole = trim((string) ($request->input('author_role') ?? '')) ?: null;
+
         $notice = ProjectNotice::create([
             'project_id'  => $request->project_id,
             'title'       => $request->title,
             'description' => $request->description,
-            'image'       => $imagePath
+            'image'       => $imagePath,
+            'is_pinned'   => $request->boolean('is_pinned', false),
+            'author_name' => $authorName,
+            'author_role' => $authorRole,
         ]);
 
         // 🔥 Safe Push Notification Trigger (যেকোনো PHP ভার্সন সাপোর্টেড)
@@ -157,6 +173,26 @@ class ProjectNoticeController extends Controller
         $notice->delete();
 
         return response()->json(['success' => true, 'message' => 'Notice deleted successfully']);
+    }
+
+    public function togglePin(Request $request, $id)
+    {
+        $notice = ProjectNotice::find($id);
+        if (!$notice) {
+            return response()->json(['success' => false, 'message' => 'Notice not found'], 404);
+        }
+
+        $notice->is_pinned = $request->has('is_pinned')
+            ? $request->boolean('is_pinned')
+            : !$notice->is_pinned;
+        $notice->save();
+
+        return response()->json([
+            'success'   => true,
+            'message'   => $notice->is_pinned ? 'Notice pinned successfully.' : 'Notice unpinned successfully.',
+            'is_pinned' => (bool) $notice->is_pinned,
+            'notice'    => $notice,
+        ]);
     }
 
     public function recordView(Request $request, $id)

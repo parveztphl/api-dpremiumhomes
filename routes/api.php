@@ -239,9 +239,7 @@ Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
 Route::get('/constructions/projects-progress',[ConstructionProgressController::class,'getAllProjectsProgress']);
 Route::get('/constructions/projects-progress/{slug}',[ConstructionProgressController::class,'getSingleProjectProgress']);
 
-Route::get('/single-project', function (Request $request) {
-    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-single-project.php', $request->query())->json();
-});
+Route::get('/single-project', [ProjectController::class, 'getSingleProjectProxy']);
 
 Route::get('/cameras', function (Request $request) {
     return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-all-cameras.php', $request->query())->json();
@@ -250,9 +248,7 @@ Route::get('/cameras', function (Request $request) {
 Route::get('/client-reviews', [ReviewController::class, 'getClientReviews']);
 Route::get('/vr-experiences', [VirtualTourController::class, 'getVrExperiences']);
 
-Route::get('/all-projects', function (Request $request) {
-    return Http::get('https://thepremiumhomesltd.com/TPHL-ERP/api-all-projects.php', $request->query())->json();
-});
+Route::get('/all-projects', [ProjectController::class, 'getAllProjectsProxy']);
 
 Route::post('/consultancy-bookings', [ConsultationBookingController::class, 'createConsultancyBooking']);
 
@@ -267,6 +263,7 @@ Route::middleware('auth.bearer')->group(function () {
     // --- Project Notices ---
     Route::post("/project-notices", [ProjectNoticeController::class, 'store']);
     Route::get("/projects/{projectId}/notices", [ProjectNoticeController::class, 'index']);
+    Route::patch("/project-notices/{id}/pin", [ProjectNoticeController::class, 'togglePin']);
     Route::delete("/project-notices/{id}", [ProjectNoticeController::class, 'destroy']);
     Route::post("/project-notices/{id}/reaction", [ProjectNoticeController::class, 'react']);
     Route::post("/project-notices/{id}/view", [ProjectNoticeController::class, 'recordView']);

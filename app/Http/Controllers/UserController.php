@@ -521,6 +521,24 @@ class UserController extends Controller
                                     $property['estimatedDate'] =
                                         $matchedProperty['estimatedDate'];
                                 }
+
+                                if (
+                                    empty($property['flatSize'])
+                                    && !empty($matchedProperty['flatSize'])
+                                ) {
+                                    $property['flatSize'] =
+                                        $matchedProperty['flatSize'];
+                                }
+
+                                foreach (['bedrooms', 'bathrooms', 'balcony'] as $roomKey) {
+                                    if (
+                                        (!isset($property[$roomKey]) || $property[$roomKey] === '' || $property[$roomKey] === null)
+                                        && isset($matchedProperty[$roomKey])
+                                        && $matchedProperty[$roomKey] !== ''
+                                    ) {
+                                        $property[$roomKey] = (int) $matchedProperty[$roomKey];
+                                    }
+                                }
                             }
                         }
 
@@ -528,7 +546,7 @@ class UserController extends Controller
                     }
                 }
                 
-                // Force sanitize any wrong image paths that leaked from ERP API or user.json
+                // Force sanitize any wrong image paths that leaked from ERP API or user.json and normalize flatSize/size_sqft
                 if (isset($authenticatedUser['savedProperties'])) {
                     $erpBaseUrl = rtrim(env('ERP_SYSTEM_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'), '/');
                     foreach ($authenticatedUser['savedProperties'] as &$sProp) {
@@ -536,7 +554,24 @@ class UserController extends Controller
                             $filename = basename(parse_url($sProp['image'], PHP_URL_PATH));
                             $sProp['image'] = $erpBaseUrl . "/public/uploads/projects/" . $filename;
                         }
+
+                        $rawSize = $sProp['flatSize'] ?? $sProp['size_sqft'] ?? $sProp['sqft'] ?? '';
+                        $cleanVal = preg_replace('/[^\d.]/', '', (string) $rawSize);
+                        if ($cleanVal !== '' && is_numeric($cleanVal) && (float) $cleanVal > 0) {
+                            $numVal = (float) $cleanVal;
+                            $sProp['flatSize'] = (string) $numVal . ' sqft';
+                            $sProp['size_sqft'] = floor($numVal) == $numVal ? (int) $numVal : $numVal;
+                            $sProp['sqft'] = $sProp['size_sqft'];
+                        } else {
+                            if (!array_key_exists('size_sqft', $sProp)) {
+                                $sProp['size_sqft'] = null;
+                            }
+                            if (!array_key_exists('sqft', $sProp)) {
+                                $sProp['sqft'] = null;
+                            }
+                        }
                     }
+                    unset($sProp);
                 }
 
 

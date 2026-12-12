@@ -26,6 +26,7 @@ class UserPaymentController extends Controller
         // 1. Resolve client dynamically across ERP database and user.json
         $clientInfo = \App\Services\ErpClientService::resolveClient($userId);
         $leadId     = $clientInfo['lead_id'];
+        $clientName = $clientInfo['name'] ?? '';
         $phone      = $clientInfo['phone'];
         $email      = $clientInfo['email'];
         $staticUser = $clientInfo['static_user'];
@@ -58,8 +59,8 @@ class UserPaymentController extends Controller
                     $response = \Illuminate\Support\Facades\Http::withHeaders([
                         'x-api-key' => $erpApiKey
                     ])->get($erpApiUrl . '/api/client-payment-info', [
-                        'user_id'      => $leadId ?: ($identifier ?? null),
-                        'lead_id'      => $leadId ?: ($identifier ?? null),
+                        'user_id'      => $leadId ?: $userId,
+                        'lead_id'      => $leadId ?: $userId,
                         'phone'        => $phone,
                         'project_name' => $projectName,
                         'flat_name'    => $flatName
@@ -96,8 +97,8 @@ class UserPaymentController extends Controller
                 $response = \Illuminate\Support\Facades\Http::withHeaders([
                     'x-api-key' => $erpApiKey
                 ])->get($erpApiUrl . '/api/client-payment-info', [
-                    'user_id' => $leadId ?: ($identifier ?? null),
-                    'lead_id' => $leadId ?: ($identifier ?? null),
+                    'user_id' => $leadId ?: $userId,
+                    'lead_id' => $leadId ?: $userId,
                     'phone'   => $phone
                 ]);
                 if ($response->successful()) {
@@ -325,19 +326,52 @@ class UserPaymentController extends Controller
             }
             unset($booking);
 
-            // Sync dynamicSavedProps with live calculated booking totals
+            // Sync dynamicSavedProps and booking project_info with live calculated totals and owned-flat sizes
             foreach ($dynamicSavedProps as &$sp) {
-                $matchedBk = collect($allBookings)->first(function($b) use ($sp) {
+                $matchedBkIndex = null;
+                foreach ($allBookings as $bkIdx => $b) {
                     $bProj = strtolower(trim($b['project_info']['project_name'] ?? ''));
                     $sProj = strtolower(trim($sp['name'] ?? ''));
-                    $bFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $b['project_info']['flat_name'] ?? ''));
+                    $bFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $b['project_info']['flat_name'] ?? $b['project_info']['flat_no'] ?? ''));
                     $sFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $sp['flatNo'] ?? ''));
-                    return ($bProj && $bProj === $sProj) || ($bFlat && $bFlat === $sFlat);
-                }) ?? ($allBookings[0] ?? null);
+                    if (($bFlat && $sFlat && $bFlat === $sFlat) || ($bProj && $sProj && $bProj === $sProj)) {
+                        $matchedBkIndex = $bkIdx;
+                        if ($bFlat && $sFlat && $bFlat === $sFlat) {
+                            break;
+                        }
+                    }
+                }
+                if ($matchedBkIndex === null && isset($allBookings[0])) {
+                    $matchedBkIndex = 0;
+                }
+                $matchedBk = $matchedBkIndex !== null ? $allBookings[$matchedBkIndex] : null;
 
                 if ($matchedBk) {
                     $pInfo = $matchedBk['payment_info'] ?? [];
                     $eInfo = $pInfo['emi_info'] ?? [];
+                    $projInfo = $matchedBk['project_info'] ?? [];
+
+                    // Bidirectional owned-flat size sync (booking.project_info <-> savedProperties)
+                    $bkSqft = (float) preg_replace('/[^\d.]/', '', (string) ($projInfo['sqft'] ?? $projInfo['size_sqft'] ?? $projInfo['flat_size'] ?? 0));
+                    $spSqft = (float) preg_replace('/[^\d.]/', '', (string) ($sp['size_sqft'] ?? $sp['sqft'] ?? $sp['flatSize'] ?? 0));
+                    $resolvedSqft = $bkSqft > 0 ? $bkSqft : ($spSqft > 0 ? $spSqft : 0);
+
+                    if ($resolvedSqft > 0) {
+                        $cleanNum = floor($resolvedSqft) == $resolvedSqft ? (int) $resolvedSqft : $resolvedSqft;
+                        $sp['flatSize'] = (string) $resolvedSqft . ' sqft';
+                        $sp['size_sqft'] = $cleanNum;
+                        $sp['sqft'] = $cleanNum;
+
+                        if ($bkSqft <= 0 && $matchedBkIndex !== null) {
+                            $allBookings[$matchedBkIndex]['project_info']['sqft'] = $cleanNum;
+                            $allBookings[$matchedBkIndex]['project_info']['size_sqft'] = $cleanNum;
+                            $allBookings[$matchedBkIndex]['project_info']['flat_size'] = (string) $resolvedSqft . ' sqft';
+                        } elseif ($matchedBkIndex !== null) {
+                            $allBookings[$matchedBkIndex]['project_info']['size_sqft'] = $cleanNum;
+                            $allBookings[$matchedBkIndex]['project_info']['flat_size'] = (string) $resolvedSqft . ' sqft';
+                        }
+                    }
+
                     $disc = (float)($pInfo['approved_emi_discount'] ?? 0);
                     if ($disc > 0) {
                         $sp['approved_emi_discount'] = number_format($disc);
@@ -430,14 +464,29 @@ class UserPaymentController extends Controller
                                         $clientLandShare = (float)($booking['payment_info']['land_share_info']['total_land_share_amount'] ?? 0);
                                         $clientDevCharge = (float)($booking['payment_info']['development_charge_info']['total_development_charge_target'] ?? 0);
                                         
-                                        $clientFlatSqft = (float)($booking['project_info']['sqft'] ?? 0);
+                                        $clientFlatSqft = (float)($booking['project_info']['sqft'] ?? $booking['project_info']['size_sqft'] ?? 0);
 
-                                        // Fallback to savedProperties if sqft not found in booking
+                                        // Fallback to savedProperties if sqft not found in booking (match flatNo first, then project name)
                                         if ($clientFlatSqft <= 0 && !empty($dynamicSavedProps)) {
-                                            $matchedProp = collect($dynamicSavedProps)->firstWhere('name', $bkProjectName);
-                                            if ($matchedProp && !empty($matchedProp['flatSize'])) {
-                                                $clientFlatSqft = (float)preg_replace('/[^0-9.]/', '', $matchedProp['flatSize']);
+                                            $bkFlatNorm = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $booking['project_info']['flat_name'] ?? $booking['project_info']['flat_no'] ?? ''));
+                                            $matchedProp = collect($dynamicSavedProps)->first(function ($spItem) use ($bkProjectName, $bkFlatNorm) {
+                                                $spFlatNorm = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $spItem['flatNo'] ?? ''));
+                                                if ($bkFlatNorm !== '' && $spFlatNorm === $bkFlatNorm) {
+                                                    return true;
+                                                }
+                                                return strtolower(trim($spItem['name'] ?? '')) === strtolower(trim($bkProjectName));
+                                            });
+                                            if ($matchedProp) {
+                                                $rawFallbackSize = $matchedProp['size_sqft'] ?? $matchedProp['sqft'] ?? $matchedProp['flatSize'] ?? '';
+                                                $clientFlatSqft = (float)preg_replace('/[^0-9.]/', '', (string)$rawFallbackSize);
                                             }
+                                        }
+
+                                        if ($clientFlatSqft > 0) {
+                                            $cleanSqftNum = floor($clientFlatSqft) == $clientFlatSqft ? (int) $clientFlatSqft : $clientFlatSqft;
+                                            $data['data'][0]['bookings'][$index]['project_info']['sqft'] = $cleanSqftNum;
+                                            $data['data'][0]['bookings'][$index]['project_info']['size_sqft'] = $cleanSqftNum;
+                                            $data['data'][0]['bookings'][$index]['project_info']['flat_size'] = (string) $clientFlatSqft . ' sqft';
                                         }
 
                                         $costPerSqft = (float)($summary['cost_per_sqft'] ?? 0);
@@ -512,6 +561,7 @@ class UserPaymentController extends Controller
         // 1. Resolve client dynamically across ERP database and user.json
         $clientInfo = \App\Services\ErpClientService::resolveClient($userId);
         $leadId     = $clientInfo['lead_id'];
+        $clientName = $clientInfo['name'] ?? '';
         $phone      = $clientInfo['phone'];
         $email      = $clientInfo['email'];
         $staticUser = $clientInfo['static_user'];
