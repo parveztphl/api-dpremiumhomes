@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
+        apiPrefix: 'staging',
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
@@ -27,7 +28,7 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->render(function (ValidationException $e, Request $request) {
-            if ($request->is('api/*')) {
+            if ($request->is('api/*', 'staging/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Validation failed.',
@@ -37,7 +38,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (AuthenticationException $e, Request $request) {
-            if ($request->is('api/*')) {
+            if ($request->is('api/*', 'staging/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => $e->getMessage() ?: 'Unauthenticated.',
@@ -46,7 +47,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (NotFoundHttpException $e, Request $request) {
-            if ($request->is('api/*')) {
+            if ($request->is('api/*', 'staging/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Resource not found.',
@@ -55,7 +56,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (MethodNotAllowedHttpException $e, Request $request) {
-            if ($request->is('api/*')) {
+            if ($request->is('api/*', 'staging/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Method not allowed.',
@@ -64,7 +65,7 @@ return Application::configure(basePath: dirname(__DIR__))
         });
 
         $exceptions->render(function (TooManyRequestsHttpException $e, Request $request) {
-            if ($request->is('api/*')) {
+            if ($request->is('api/*', 'staging/*')) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Too many requests. Please try again later.',

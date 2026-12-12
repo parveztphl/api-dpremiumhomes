@@ -11,14 +11,16 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('thpl_forms', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('form_user_id')->constrained('form_users')->onDelete('cascade');
-            $table->string('campaign_name');
-            $table->string('slug')->unique();
-            $table->json('fields_json')->nullable();
-            $table->timestamps();
-        });
+        if (!Schema::hasTable('thpl_forms')) {
+            Schema::create('thpl_forms', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('form_user_id')->constrained('form_users')->onDelete('cascade');
+                $table->string('campaign_name');
+                $table->string('slug')->unique();
+                $table->json('fields_json')->nullable();
+                $table->timestamps();
+            });
+        }
     }
 
     /**

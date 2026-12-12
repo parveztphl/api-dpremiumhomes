@@ -41,6 +41,7 @@ class User extends Authenticatable
         'google_id',
         'facebook_id',
         'phone',
+        'profile_photo',
         'password',
         'is_client',
         'is_verified',

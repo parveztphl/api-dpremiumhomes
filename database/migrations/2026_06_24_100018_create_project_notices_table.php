@@ -11,14 +11,16 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('project_notices', function (Blueprint $table) {
-            $table->id();
-            $table->integer('project_id')->index();
-            $table->string('title')->nullable();
-            $table->text('description');
-            $table->string('image')->nullable();
-            $table->timestamps();
-        });
+        if (!Schema::hasTable('project_notices')) {
+            Schema::create('project_notices', function (Blueprint $table) {
+                $table->id();
+                $table->integer('project_id')->index();
+                $table->string('title')->nullable();
+                $table->text('description');
+                $table->string('image')->nullable();
+                $table->timestamps();
+            });
+        }
     }
 
     /**

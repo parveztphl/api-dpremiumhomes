@@ -42,13 +42,25 @@ return new class extends Migration
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 ");
             } else {
-                // Table really exists — just add missing columns
-                DB::statement("ALTER TABLE `reviews` ADD COLUMN IF NOT EXISTS `image` VARCHAR(255) NULL");
-                DB::statement("ALTER TABLE `reviews` ADD COLUMN IF NOT EXISTS `deleted_at` TIMESTAMP NULL DEFAULT NULL");
+                // Table really exists — add missing columns (MySQL 8 & MariaDB compatible)
+                if (!Schema::hasColumn('reviews', 'image')) {
+                    Schema::table('reviews', function (Blueprint $table) {
+                        $table->string('image')->nullable();
+                    });
+                }
+                if (!Schema::hasColumn('reviews', 'deleted_at')) {
+                    Schema::table('reviews', function (Blueprint $table) {
+                        $table->softDeletes();
+                    });
+                }
             }
 
             // Add soft deletes to blogs
-            DB::statement("ALTER TABLE `blogs` ADD COLUMN IF NOT EXISTS `deleted_at` TIMESTAMP NULL DEFAULT NULL");
+            if (!Schema::hasColumn('blogs', 'deleted_at')) {
+                Schema::table('blogs', function (Blueprint $table) {
+                    $table->softDeletes();
+                });
+            }
 
         } else {
             // SQLite path

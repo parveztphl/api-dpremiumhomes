@@ -13,11 +13,10 @@ return new class extends Migration
     {
         if (!Schema::hasTable('users')) {
             Schema::create('users', function (Blueprint $table) {
-                $table->id();
                 $table->uuid('id')->primary();
                 $table->string('name');
                 $table->string('email')->unique();
-                $table->string('phone', 50);
+                $table->string('phone', 50)->nullable();
                 $table->string('password');
                 $table->boolean('is_client')->default(false);
                 $table->boolean('is_verified')->default(false);

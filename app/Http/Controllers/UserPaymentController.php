@@ -371,7 +371,6 @@ class UserPaymentController extends Controller
                             $allBookings[$matchedBkIndex]['project_info']['flat_size'] = (string) $resolvedSqft . ' sqft';
                         }
                     }
-
                     $disc = (float)($pInfo['approved_emi_discount'] ?? 0);
                     if ($disc > 0) {
                         $sp['approved_emi_discount'] = number_format($disc);

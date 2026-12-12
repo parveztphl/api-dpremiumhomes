@@ -8,36 +8,38 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('leads', function (Blueprint $table) {
-            $table->uuid('id')->primary();
+        if (!Schema::hasTable('leads')) {
+            Schema::create('leads', function (Blueprint $table) {
+                $table->uuid('id')->primary();
 
-            $table->string('name');
-            $table->string('profession')->nullable();
-            $table->string('phone');
+                $table->string('name');
+                $table->string('profession')->nullable();
+                $table->string('phone');
 
-            $table->enum('visiting_hour', [
-                'morning',
-                'afternoon',
-                'evening',
-            ]);
+                $table->enum('visiting_hour', [
+                    'morning',
+                    'afternoon',
+                    'evening',
+                ]);
 
-            $table->enum('booking_time', [
-                '1 week',
-                '2 weeks',
-                '3 weeks',
-                '4 weeks',
-            ]);
+                $table->enum('booking_time', [
+                    '1 week',
+                    '2 weeks',
+                    '3 weeks',
+                    '4 weeks',
+                ]);
 
-            $table->enum('area', [
-                'Jalshiri Abashon',
-                'Ashulia Model Town',
-                'Bashundhara Residential Area',
-                'The Premium Royal City',
-                'The Premium Smart City',
-            ]);
+                $table->enum('area', [
+                    'Jalshiri',
+                    'Asulia',
+                    'Bashundhara',
+                    'RoyalCity',
+                    'SmartCity',
+                ]);
 
-            $table->timestamps();
-        });
+                $table->timestamps();
+            });
+        }
     }
 
     public function down(): void

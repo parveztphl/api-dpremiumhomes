@@ -21,8 +21,8 @@ return new class extends Migration
             $table->integer('size')->default(0);
             $table->string('type')->default('Pre Construction');
             $table->string('flat_no')->nullable();
-            $table->decimal('paid_amount', 16, 2);
-            $table->decimal('starting_bid', 16, 2);
+            $table->decimal('paid_amount', 16, 2)->nullable();
+            $table->decimal('starting_bid', 16, 2)->nullable();
             $table->decimal('reserve_price', 16, 2)->nullable();
             $table->integer('duration_days')->default(7);
             $table->date('start_date');

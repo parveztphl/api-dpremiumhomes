@@ -12,8 +12,12 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('thpl_forms', function (Blueprint $table) {
-            $table->text('description')->nullable()->after('campaign_name');
-            $table->string('header_image')->nullable()->after('description');
+            if (!Schema::hasColumn('thpl_forms', 'description')) {
+                $table->text('description')->nullable()->after('campaign_name');
+            }
+            if (!Schema::hasColumn('thpl_forms', 'header_image')) {
+                $table->string('header_image')->nullable()->after('description');
+            }
         });
     }
 

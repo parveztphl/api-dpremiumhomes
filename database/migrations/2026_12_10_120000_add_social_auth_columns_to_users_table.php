@@ -11,10 +11,20 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (!Schema::hasTable('users')) {
+            return;
+        }
+
         Schema::table('users', function (Blueprint $table) {
-            $table->string('email')->nullable()->change();
-            $table->string('phone', 50)->nullable()->change();
-            $table->string('password')->nullable()->change();
+            if (Schema::hasColumn('users', 'email')) {
+                $table->string('email')->nullable()->change();
+            }
+            if (Schema::hasColumn('users', 'phone')) {
+                $table->string('phone', 50)->nullable()->change();
+            }
+            if (Schema::hasColumn('users', 'password')) {
+                $table->string('password')->nullable()->change();
+            }
 
             if (!Schema::hasColumn('users', 'avatar')) {
                 $table->string('avatar', 500)->nullable()->after('name');
@@ -33,13 +43,21 @@ return new class extends Migration
      */
     public function down(): void
     {
+        if (!Schema::hasTable('users')) {
+            return;
+        }
+
         Schema::table('users', function (Blueprint $table) {
             if (Schema::hasColumn('users', 'facebook_id')) {
-                $table->dropUnique(['facebook_id']);
+                if (Schema::hasIndex('users', 'users_facebook_id_unique')) {
+                    $table->dropUnique(['facebook_id']);
+                }
                 $table->dropColumn('facebook_id');
             }
             if (Schema::hasColumn('users', 'google_id')) {
-                $table->dropUnique(['google_id']);
+                if (Schema::hasIndex('users', 'users_google_id_unique')) {
+                    $table->dropUnique(['google_id']);
+                }
                 $table->dropColumn('google_id');
             }
             if (Schema::hasColumn('users', 'avatar')) {
