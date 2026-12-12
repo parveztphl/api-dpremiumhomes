@@ -30,6 +30,259 @@ class ProjectController extends Controller
         }
     }
 
+    private function buildShareLink(array $p): string
+    {
+        $frontendUrl = rtrim((string) env('FRONTEND_URL', 'https://dpremiumhomes.com'), '/');
+        $slug = trim((string) ($p['slug'] ?? ''));
+
+        if ($slug !== '') {
+            return "{$frontendUrl}/projects/{$slug}";
+        }
+
+        if (!empty($p['id'])) {
+            return "{$frontendUrl}/projects/{$p['id']}";
+        }
+
+        return '';
+    }
+
+    private function normalizeHandoverDate(array $p): ?string
+    {
+        foreach (['expected_handover_date', 'handover_date', 'handoverDate', 'handover', 'delivery'] as $key) {
+            if (!isset($p[$key]) || !is_scalar($p[$key])) {
+                continue;
+            }
+            $val = trim((string) $p[$key]);
+            if ($val === '') {
+                continue;
+            }
+            if (in_array(strtolower($val), ['to be announced', 'tba', 'n/a', 'na', 'none', 'null', '-'], true)) {
+                continue;
+            }
+            return $val;
+        }
+
+        return null;
+    }
+
+    private function extractNumericCount(array $source, array $keys): ?int
+    {
+        foreach ($keys as $key) {
+            if (!array_key_exists($key, $source) || $source[$key] === null || $source[$key] === '') {
+                continue;
+            }
+            if (is_numeric($source[$key])) {
+                $num = (int) $source[$key];
+                if ($num >= 0) {
+                    return $num;
+                }
+            } elseif (is_string($source[$key]) && preg_match('/(\d+)/', $source[$key], $m)) {
+                return (int) $m[1];
+            }
+        }
+
+        return null;
+    }
+
+    private function extractFirstUnitCount(array $units, array $keys): ?int
+    {
+        foreach ($units as $u) {
+            if (!is_array($u)) {
+                continue;
+            }
+            $count = $this->extractNumericCount($u, $keys);
+            if ($count !== null && $count > 0) {
+                return $count;
+            }
+        }
+
+        return null;
+    }
+
+    private function extractFloorPlanUrl(array $u, callable $formatImg): ?string
+    {
+        foreach (['floor_plan_image', 'floor_plan', 'plan_image', 'floorPlanImage', 'floor_plan_url'] as $key) {
+            if (!empty($u[$key]) && is_string($u[$key])) {
+                $url = $formatImg($u[$key]);
+                if ($url) {
+                    return $url;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function extractFloorPlanImages(array $p, array $units, callable $formatImg): array
+    {
+        $plans = [];
+        $addUrl = function ($raw) use (&$plans, $formatImg) {
+            if (is_string($raw) && trim($raw) !== '') {
+                $url = $formatImg(trim($raw));
+                if ($url && !in_array($url, $plans, true)) {
+                    $plans[] = $url;
+                }
+            } elseif (is_array($raw)) {
+                foreach (['url', 'image', 'floor_plan_image', 'src'] as $k) {
+                    if (!empty($raw[$k]) && is_string($raw[$k])) {
+                        $url = $formatImg(trim($raw[$k]));
+                        if ($url && !in_array($url, $plans, true)) {
+                            $plans[] = $url;
+                        }
+                        break;
+                    }
+                }
+            }
+        };
+
+        foreach (['floor_plan_images', 'floor_plans', 'floorPlans'] as $listKey) {
+            $rawList = $p[$listKey] ?? null;
+            if (is_string($rawList)) {
+                $decoded = json_decode($rawList, true);
+                if (is_array($decoded)) {
+                    $rawList = $decoded;
+                }
+            }
+            if (is_array($rawList)) {
+                foreach ($rawList as $item) {
+                    $addUrl($item);
+                }
+            }
+        }
+
+        foreach (['floor_plan_image', 'floor_plan', 'floorPlanImage'] as $singleKey) {
+            if (!empty($p[$singleKey])) {
+                $addUrl($p[$singleKey]);
+            }
+        }
+
+        foreach ($units as $u) {
+            if (is_array($u) && !empty($u['floor_plan_image'])) {
+                $addUrl($u['floor_plan_image']);
+            }
+        }
+
+        return $plans;
+    }
+
+    private function extractNearbyPlaces(array $p): array
+    {
+        foreach (['nearby_locations', 'nearby_places', 'nearbyLocations', 'nearbyPlaces'] as $key) {
+            if (empty($p[$key])) {
+                continue;
+            }
+            $raw = is_string($p[$key]) ? json_decode($p[$key], true) : $p[$key];
+            if (!is_array($raw)) {
+                continue;
+            }
+
+            $places = [];
+            foreach ($raw as $item) {
+                if (is_string($item) && trim($item) !== '') {
+                    $places[] = [
+                        'name' => trim($item),
+                        'type' => null,
+                        'distance' => null,
+                    ];
+                } elseif (is_array($item)) {
+                    $places[] = array_merge([
+                        'name' => (string) ($item['name'] ?? $item['place'] ?? $item['title'] ?? ''),
+                        'type' => $item['type'] ?? $item['category'] ?? null,
+                        'distance' => $item['distance'] ?? $item['time'] ?? null,
+                    ], $item);
+                }
+            }
+            return $places;
+        }
+
+        return [];
+    }
+
+    private function extractUnitStartingPrice(array $u, int $numSqft = 0): ?string
+    {
+        foreach (['starting_price', 'startingPrice', 'min_price', 'price'] as $key) {
+            if (isset($u[$key]) && is_scalar($u[$key])) {
+                $val = trim((string) $u[$key]);
+                if ($val !== '' && $val !== '0') {
+                    return $val;
+                }
+            }
+        }
+
+        $rate = $u['price_per_sqft'] ?? $u['rate_per_sqft'] ?? null;
+        if ($numSqft > 0 && is_numeric($rate) && (float) $rate > 0) {
+            return (string) round((float) $rate * $numSqft);
+        }
+
+        return null;
+    }
+
+    private function extractProjectStartingPrice(array $p, array $units = []): ?string
+    {
+        foreach (['starting_price', 'startingPrice', 'min_price'] as $key) {
+            if (isset($p[$key]) && is_scalar($p[$key])) {
+                $val = trim((string) $p[$key]);
+                if ($val !== '' && $val !== '0') {
+                    return $val;
+                }
+            }
+        }
+
+        $numericPrices = [];
+        $firstStringPrice = null;
+        foreach ($units as $u) {
+            if (!is_array($u)) {
+                continue;
+            }
+            $uPrice = $u['starting_price'] ?? $u['price'] ?? null;
+            if (!is_scalar($uPrice)) {
+                continue;
+            }
+            $uPriceStr = trim((string) $uPrice);
+            if ($uPriceStr === '' || $uPriceStr === '0') {
+                continue;
+            }
+            if ($firstStringPrice === null) {
+                $firstStringPrice = $uPriceStr;
+            }
+            if (preg_match('/^[\d,]+(?:\.\d+)?$/', $uPriceStr)) {
+                $num = (float) str_replace(',', '', $uPriceStr);
+                if ($num > 0) {
+                    $numericPrices[] = $num;
+                }
+            }
+        }
+
+        if (!empty($numericPrices)) {
+            $min = min($numericPrices);
+            return floor($min) == $min ? (string) (int) $min : (string) $min;
+        }
+
+        if ($firstStringPrice !== null) {
+            return $firstStringPrice;
+        }
+
+        // Derive starting bound from upstream price_range or price if present
+        foreach (['price_range', 'price'] as $key) {
+            if (empty($p[$key]) || !is_scalar($p[$key])) {
+                continue;
+            }
+            $raw = trim((string) $p[$key]);
+            if ($raw === '' || in_array(strtolower($raw), ['n/a', 'tba', 'to be announced', 'contact for price'], true)) {
+                continue;
+            }
+            if (preg_match('/^(.+?)\s*(?:-|to|–)\s*.+$/i', $raw, $m)) {
+                $startPart = trim($m[1]);
+                if ($startPart !== '') {
+                    return $startPart;
+                }
+            }
+            return $raw;
+        }
+
+        return null;
+    }
+
     /**
      * Format a project array with standard required fields for list view while preserving details.
      */
@@ -68,8 +321,9 @@ class ProjectController extends Controller
             ?? $formatImageUrl($p['image3'] ?? null) 
             ?? '';
 
-        // Extract size
+        // Extract size and unit counts from floor_wise_unit_meta
         $firstSqft = null;
+        $metaUnits = [];
         if (!empty($p['floor_wise_unit_meta'])) {
             $meta = is_string($p['floor_wise_unit_meta']) 
                 ? json_decode($p['floor_wise_unit_meta'], true) 
@@ -78,11 +332,21 @@ class ProjectController extends Controller
             if (is_array($meta)) {
                 foreach ($meta as $floorType => $floorUnits) {
                     if (is_array($floorUnits)) {
-                        foreach ($floorUnits as $u) {
-                            $uSqft = $u['sqft'] ?? $u['size'] ?? null;
+                        if (isset($floorUnits['unit_name']) || isset($floorUnits['name']) || isset($floorUnits['sqft'])) {
+                            $metaUnits[] = $floorUnits;
+                            $uSqft = $floorUnits['sqft'] ?? $floorUnits['size'] ?? null;
                             if ($uSqft && !$firstSqft) {
                                 $firstSqft = $uSqft;
-                                break 2;
+                            }
+                        } else {
+                            foreach ($floorUnits as $u) {
+                                if (is_array($u)) {
+                                    $metaUnits[] = $u;
+                                    $uSqft = $u['sqft'] ?? $u['size'] ?? null;
+                                    if ($uSqft && !$firstSqft) {
+                                        $firstSqft = $uSqft;
+                                    }
+                                }
                             }
                         }
                     }
@@ -90,12 +354,19 @@ class ProjectController extends Controller
             }
         }
 
-        // Beds
-        $beds = $p['beds'] ?? null;
-        if ($beds === null) {
+        // Beds, Bathrooms, Balcony
+        $beds = $this->extractNumericCount($p, ['beds', 'bedrooms', 'bed'])
+            ?? $this->extractFirstUnitCount($metaUnits, ['bedrooms', 'beds', 'bed', 'bedroom']);
+        if ($beds === null || $beds <= 0) {
             $beds = (int)($p['unit_per_floor'] ?? $p['apartment_count'] ?? 2);
             if ($beds <= 0) $beds = 2;
         }
+
+        $bathrooms = $this->extractNumericCount($p, ['bathrooms', 'baths', 'bath', 'bathroom'])
+            ?? $this->extractFirstUnitCount($metaUnits, ['bathrooms', 'baths', 'bath', 'bathroom']);
+
+        $balcony = $this->extractNumericCount($p, ['balcony', 'balconies', 'veranda', 'verandah'])
+            ?? $this->extractFirstUnitCount($metaUnits, ['balcony', 'balconies', 'veranda', 'verandah']);
 
         // Size
         $size = $p['size'] ?? null;
@@ -109,9 +380,11 @@ class ProjectController extends Controller
             }
         }
 
-        // Type, Price, Status
+        // Type, Price, Starting Price, Handover, Status
         $type = $p['type'] ?? $p['types'] ?? $p['building_type'] ?? 'Pre Construction';
-        $price = $p['price'] ?? $p['price_range'] ?? '42.00 Lakh';
+        $startingPrice = $this->extractProjectStartingPrice($p, $metaUnits);
+        $price = $p['price'] ?? $p['price_range'] ?? $startingPrice ?? '';
+        $handoverDate = $this->normalizeHandoverDate($p);
         $status = $p['status'] ?? $p['project_sale_status'] ?? $p['project_status'] ?? 'Ongoing';
         if (empty($status) || $status === 'On Sale') {
             $status = 'Ongoing';
@@ -125,9 +398,15 @@ class ProjectController extends Controller
             'location' => $locationStr,
             'image' => $mainImage,
             'beds' => (int)$beds,
+            'bathrooms' => $bathrooms,
+            'balcony' => $balcony,
             'size' => (string)$size,
             'type' => (string)$type,
             'price' => (string)$price,
+            'starting_price' => $startingPrice,
+            'handover_date' => $handoverDate,
+            'expected_handover_date' => $handoverDate,
+            'share_link' => $this->buildShareLink($p),
             'status' => (string)$status,
         ];
 
@@ -333,25 +612,35 @@ class ProjectController extends Controller
      */
     private function buildSingleUnit($u, $id, $displayName, $numSqft, $formatImg, $mainImage)
     {
-        $beds = isset($u['bedrooms']) && $u['bedrooms'] !== '' && $u['bedrooms'] !== null ? (string)$u['bedrooms'] : '';
-        $baths = isset($u['bathrooms']) && $u['bathrooms'] !== '' && $u['bathrooms'] !== null ? (string)$u['bathrooms'] : '';
-        $balc = isset($u['balcony']) && $u['balcony'] !== '' && $u['balcony'] !== null ? (string)$u['balcony'] : '';
+        $uArr = is_array($u) ? $u : [];
+        $bedsNum = $this->extractNumericCount($uArr, ['bedrooms', 'beds', 'bed', 'bedroom']);
+        $bathsNum = $this->extractNumericCount($uArr, ['bathrooms', 'baths', 'bath', 'bathroom']);
+        $balcNum = $this->extractNumericCount($uArr, ['balcony', 'balconies', 'veranda', 'verandah']);
 
-        $planImg = !empty($u['floor_plan_image']) ? $formatImg($u['floor_plan_image']) : (!empty($u['image']) ? $formatImg($u['image']) : $mainImage);
+        $beds = $bedsNum !== null ? (string)$bedsNum : '';
+        $baths = $bathsNum !== null ? (string)$bathsNum : '';
+        $balc = $balcNum !== null ? (string)$balcNum : '';
+
+        $planImg = $this->extractFloorPlanUrl($uArr, $formatImg);
+        $startingPrice = $this->extractUnitStartingPrice($uArr, (int)$numSqft);
 
         return [
-            'id' => (int)($u['id'] ?? $id),
+            'id' => (int)($uArr['id'] ?? $id),
             'name' => (string)$displayName,
-            'unit_name' => (string)($u['unit_name'] ?? $displayName),
+            'unit_name' => (string)($uArr['unit_name'] ?? $displayName),
             'flatNo' => (string)$displayName,
             'size' => number_format($numSqft) . " sqft",
             'sqft' => (int)$numSqft,
             'bedrooms' => $beds,
             'bathrooms' => $baths,
             'balcony' => $balc,
-            'status' => (string)($u['status'] ?? 'Available'),
-            'price' => (string)($u['price'] ?? ''),
-            'facing' => (string)($u['facing'] ?? 'South-East'),
+            'bedrooms_count' => $bedsNum,
+            'bathrooms_count' => $bathsNum,
+            'balcony_count' => $balcNum,
+            'status' => (string)($uArr['status'] ?? 'Available'),
+            'price' => (string)($uArr['price'] ?? $startingPrice ?? ''),
+            'starting_price' => $startingPrice,
+            'facing' => (string)($uArr['facing'] ?? 'South-East'),
             'floor_plan_image' => $planImg,
         ];
     }
@@ -397,7 +686,7 @@ class ProjectController extends Controller
 
                 $cleaned = trim($rawName, "() ,");
                 $subNames = preg_split('/[\s,&+]+/', $cleaned);
-                if (count($subNames) > 1 && !preg_match('/^unit/i', $rawName)) {
+                if (count($subNames) > 1 && !preg_match('/^(unit|type)\b/i', $rawName)) {
                     foreach ($subNames as $sn) {
                         $sn = trim($sn);
                         if ($sn === '') continue;
@@ -581,22 +870,33 @@ class ProjectController extends Controller
         $convention = $p['convention'] ?? 0;
         $car_parking = $p['carParking'] ?? 0;
         $electricity_backup = $p['electricityBackup'] ?? $p['electricity_backup'] ?? 0;
-        $unit_per_floor = $p['unitPerFloor'];
+        $unit_per_floor = $p['unitPerFloor'] ?? $p['unit_per_floor'] ?? null;
 
         $building_face      = (string)($p['buildingFace'] ?? '');
         $suite_sizes        = (string)($p['suiteSizes'] ?? '');
         $hotel_operation    = (string)($p['hotelOperation'] ?? '');
         $construction_start = (string)($p['constructionStart'] ?? '');
-        $handover           = (string)($p['handover'] ?? '');
+        $handoverDate       = $this->normalizeHandoverDate($p);
+        $handover           = $handoverDate ?? '';
         $delivery           = (string)($p['delivery'] ?? '');
 
 
         $mapImage = !empty($p['mapImage']) ? $formatImg($p['mapImage']) : "";
         $brochure = !empty($p['brochureLink']) ? (str_starts_with($p['brochureLink'], 'http') ? $p['brochureLink'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochureLink'], '/')) : '';
 
-        $price = $p['price_range'] ?? $p['price'] ?? '50 Lac - 1.2 Crore BDT';
+        $startingPrice = $this->extractProjectStartingPrice($p, $units);
+        $price = $p['price_range'] ?? $p['price'] ?? $startingPrice ?? '';
         $types = $p['types'] ?? $p['type'] ?? 'Single Project / Luxury Residential';
         $saleStatus = $p['project_sale_status'] ?? $p['status'] ?? 'On Sale';
+        $floorPlanImages = $this->extractFloorPlanImages($p, $units, $formatImg);
+        $nearbyPlaces = $this->extractNearbyPlaces($p);
+        $topBeds = $this->extractNumericCount($p, ['beds', 'bedrooms', 'bed'])
+            ?? $this->extractFirstUnitCount($units, ['bedrooms', 'bedrooms_count'])
+            ?? 3;
+        $topBathrooms = $this->extractNumericCount($p, ['bathrooms', 'baths', 'bath', 'bathroom'])
+            ?? $this->extractFirstUnitCount($units, ['bathrooms', 'bathrooms_count']);
+        $topBalcony = $this->extractNumericCount($p, ['balcony', 'balconies', 'veranda', 'verandah'])
+            ?? $this->extractFirstUnitCount($units, ['balcony', 'balcony_count']);
 
         $property = [
             'id' => (int)($p['id'] ?? 0),
@@ -608,10 +908,12 @@ class ProjectController extends Controller
             'image3'=>(string)$image3,
             'project_sale_status' => (string)$saleStatus,
             'price_range' => (string)$price,
+            'starting_price' => $startingPrice,
             'description' => $this->cleanDescription($p['description'] ?? ''),
             'location' => $locationObj,
             'community' => $communityObj,
             'images' => array_values($images),
+            'floor_plan_images' => array_values($floorPlanImages),
             'building_type' => (string)($p['buildingType'] ?? 'G+9'),
             'plot_size' => (float)($p['plot_size'] ?? 5.0),
             'block_no' => (string)($p['block_no'] ?? 'Block-C'),
@@ -628,11 +930,15 @@ class ProjectController extends Controller
             'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
             'amenities' => array_values($amenities),
             'specifications' => array_values($specifications),
+            'nearby_locations' => array_values($nearbyPlaces),
+            'nearby_places' => array_values($nearbyPlaces),
             'building_face' =>$building_face,
             'suite_sizes'=>$suite_sizes,
             'hotel_operation' =>$hotel_operation,
             'construction_start'=>$construction_start,
             'handover'=>$handover,
+            'handover_date'=>$handoverDate,
+            'expected_handover_date'=>$handoverDate,
             'delivery'=>$delivery,
             'floor_wise_unit_meta' => array_values($units),
             'units' => array_values($units),
@@ -642,13 +948,16 @@ class ProjectController extends Controller
             'latitude' => (string)($p['latitude'] ?? '23.8759'),
             'longitude' => (string)($p['longitude'] ?? '90.3795'),
             'brochure_link' => (string)$brochure,
+            'share_link' => $this->buildShareLink($p),
             'video_tour_url' => (string)($p['video_tour_url'] ?? ''),
             'contact_phone' => (string)($p['contact_phone'] ?? '+8801700000000'),
             'contact_email' => (string)($p['contact_email'] ?? 'sales@thepremiumhomesltd.com'),
             'created_at' => !empty($p['created_at']) ? date('c', strtotime($p['created_at'])) : date('c'),
             'updated_at' => !empty($p['updated_at']) ? date('c', strtotime($p['updated_at'])) : date('c'),
             // Compatibility fields
-            'beds' => (int)($p['beds'] ?? ($units[0]['bedrooms'] ?? 3)),
+            'beds' => (int)$topBeds,
+            'bathrooms' => $topBathrooms,
+            'balcony' => $topBalcony,
             'size' => (string)($units[0]['size'] ?? '1565 sqft'),
             'type' => (string)$types,
             'price' => (string)$price,
@@ -745,9 +1054,20 @@ class ProjectController extends Controller
         $mapImage = !empty($p['map_image']) ? $formatImg($p['map_image']) : (isset($images[1]) ? $images[1] : $mainImage);
         $brochure = !empty($p['brochure_link']) ? (str_starts_with($p['brochure_link'], 'http') ? $p['brochure_link'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochure_link'], '/')) : '';
 
-        $price = $p['price_range'] ?? $p['price'] ?? '50 Lac - 1.2 Crore BDT';
+        $startingPrice = $this->extractProjectStartingPrice($p, $units);
+        $price = $p['price_range'] ?? $p['price'] ?? $startingPrice ?? '';
         $types = $p['types'] ?? $p['type'] ?? 'Single Project / Luxury Residential';
         $saleStatus = $p['project_sale_status'] ?? $p['status'] ?? 'On Sale';
+        $handoverDate = $this->normalizeHandoverDate($p);
+        $floorPlanImages = $this->extractFloorPlanImages($p, $units, $formatImg);
+        $nearbyPlaces = $this->extractNearbyPlaces($p);
+        $topBeds = $this->extractNumericCount($p, ['beds', 'bedrooms', 'bed'])
+            ?? $this->extractFirstUnitCount($units, ['bedrooms', 'bedrooms_count'])
+            ?? 3;
+        $topBathrooms = $this->extractNumericCount($p, ['bathrooms', 'baths', 'bath', 'bathroom'])
+            ?? $this->extractFirstUnitCount($units, ['bathrooms', 'bathrooms_count']);
+        $topBalcony = $this->extractNumericCount($p, ['balcony', 'balconies', 'veranda', 'verandah'])
+            ?? $this->extractFirstUnitCount($units, ['balcony', 'balcony_count']);
 
         $specifications = !empty($p['specifications']) && is_array($p['specifications'])
             ? $p['specifications']
@@ -769,10 +1089,12 @@ class ProjectController extends Controller
             'types' => (string)$types,
             'project_sale_status' => (string)$saleStatus,
             'price_range' => (string)$price,
+            'starting_price' => $startingPrice,
             'description' => $this->cleanDescription($p['description'] ?? ''),
             'location' => $locationObj,
             'community' => $communityObj,
             'images' => array_values($images),
+            'floor_plan_images' => array_values($floorPlanImages),
             'building_type' => (string)($towers ?? $p['building_type'] ?? 'G+9'),
             'plot_size' => (float)($p['plot_size'] ?? 5.0),
             'block_no' => (string)($p['block_no'] ?? 'Block-C'),
@@ -789,6 +1111,10 @@ class ProjectController extends Controller
             'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
             'amenities' => array_values($amenities),
             'specifications' => array_values($specifications),
+            'nearby_locations' => array_values($nearbyPlaces),
+            'nearby_places' => array_values($nearbyPlaces),
+            'handover_date' => $handoverDate,
+            'expected_handover_date' => $handoverDate,
             'floor_wise_unit_meta' => array_values($units),
             'units' => array_values($units),
             'project_map_location' => (string)($p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
@@ -797,13 +1123,16 @@ class ProjectController extends Controller
             'latitude' => (string)($p['latitude'] ?? '23.8759'),
             'longitude' => (string)($p['longitude'] ?? '90.3795'),
             'brochure_link' => (string)$brochure,
+            'share_link' => $this->buildShareLink($p),
             'video_tour_url' => (string)($p['video_tour_url'] ?? ''),
             'contact_phone' => (string)($p['contact_phone'] ?? '+8801700000000'),
             'contact_email' => (string)($p['contact_email'] ?? 'sales@thepremiumhomesltd.com'),
             'created_at' => !empty($p['created_at']) ? date('c', strtotime($p['created_at'])) : date('c'),
             'updated_at' => !empty($p['updated_at']) ? date('c', strtotime($p['updated_at'])) : date('c'),
             // Compatibility fields
-            'beds' => (int)($p['beds'] ?? ($units[0]['bedrooms'] ?? 3)),
+            'beds' => (int)$topBeds,
+            'bathrooms' => $topBathrooms,
+            'balcony' => $topBalcony,
             'size' => (string)($units[0]['size'] ?? '1565 sqft'),
             'type' => (string)$types,
             'price' => (string)$price,
@@ -990,6 +1319,138 @@ class ProjectController extends Controller
         }
 
         return response()->json(["success" => false, "message" => "Property not found!"]);
+    }
+
+    /**
+     * Enrich an upstream ERP project payload (/all-projects or /single-project)
+     * with starting_price, handover_date, bathrooms, balcony, floor plans, nearby places, and share_link.
+     */
+    private function enrichErpProjectPayload(array $item, bool $includeUnits = false): array
+    {
+        $baseUrl = rtrim(env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP')), '/');
+        $formatImg = function ($img) use ($baseUrl) {
+            if (empty($img) || !is_string($img)) {
+                return null;
+            }
+            if (str_starts_with($img, 'http://') || str_starts_with($img, 'https://')) {
+                return $img;
+            }
+            return "{$baseUrl}/public/uploads/projects/" . ltrim($img, '/');
+        };
+
+        $rawUnits = [];
+        if (isset($item['units']) && is_array($item['units'])) {
+            $rawUnits = $item['units'];
+        } elseif (!empty($item['floor_wise_unit_meta'])) {
+            $meta = is_string($item['floor_wise_unit_meta'])
+                ? json_decode($item['floor_wise_unit_meta'], true)
+                : $item['floor_wise_unit_meta'];
+            if (is_array($meta)) {
+                foreach ($meta as $val) {
+                    if (is_array($val)) {
+                        if (isset($val['unit_name']) || isset($val['name']) || isset($val['sqft'])) {
+                            $rawUnits[] = $val;
+                        } else {
+                            foreach ($val as $sub) {
+                                if (is_array($sub)) {
+                                    $rawUnits[] = $sub;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($includeUnits && !empty($item['units']) && is_array($item['units'])) {
+            $enrichedUnits = [];
+            foreach ($item['units'] as $u) {
+                if (!is_array($u)) {
+                    $enrichedUnits[] = $u;
+                    continue;
+                }
+                $sqftVal = (int) preg_replace('/[^\d]/', '', (string) ($u['sqft'] ?? $u['size'] ?? 0));
+                $bedsNum = $this->extractNumericCount($u, ['bedrooms', 'beds', 'bed', 'bedroom']);
+                $bathsNum = $this->extractNumericCount($u, ['bathrooms', 'baths', 'bath', 'bathroom']);
+                $balcNum = $this->extractNumericCount($u, ['balcony', 'balconies', 'veranda', 'verandah']);
+                $uStartPrice = $this->extractUnitStartingPrice($u, $sqftVal);
+                $uPlanImg = $this->extractFloorPlanUrl($u, $formatImg);
+
+                $enrichedUnits[] = array_merge($u, [
+                    'bedrooms' => $u['bedrooms'] ?? ($bedsNum !== null ? (string) $bedsNum : ''),
+                    'bathrooms' => $u['bathrooms'] ?? ($bathsNum !== null ? (string) $bathsNum : ''),
+                    'balcony' => $u['balcony'] ?? ($balcNum !== null ? (string) $balcNum : ''),
+                    'bedrooms_count' => $bedsNum,
+                    'bathrooms_count' => $bathsNum,
+                    'balcony_count' => $balcNum,
+                    'starting_price' => $uStartPrice,
+                    'floor_plan_image' => $uPlanImg,
+                ]);
+            }
+            $item['units'] = $enrichedUnits;
+            $rawUnits = $enrichedUnits;
+        }
+
+        $handoverDate = $this->normalizeHandoverDate($item);
+        $startingPrice = $this->extractProjectStartingPrice($item, $rawUnits);
+        $beds = $this->extractNumericCount($item, ['beds', 'bedrooms', 'bed'])
+            ?? $this->extractFirstUnitCount($rawUnits, ['bedrooms', 'beds', 'bedrooms_count']);
+        $bathrooms = $this->extractNumericCount($item, ['bathrooms', 'baths', 'bath', 'bathroom'])
+            ?? $this->extractFirstUnitCount($rawUnits, ['bathrooms', 'baths', 'bathrooms_count']);
+        $balcony = $this->extractNumericCount($item, ['balcony', 'balconies', 'veranda', 'verandah'])
+            ?? $this->extractFirstUnitCount($rawUnits, ['balcony', 'balconies', 'balcony_count']);
+
+        $item['starting_price'] = $startingPrice;
+        $item['handover_date'] = $handoverDate;
+        $item['expected_handover_date'] = $handoverDate;
+        $item['beds'] = $beds;
+        $item['bathrooms'] = $bathrooms;
+        $item['balcony'] = $balcony;
+        $item['share_link'] = $this->buildShareLink($item);
+
+        if ($includeUnits) {
+            $item['floor_plan_images'] = $this->extractFloorPlanImages($item, $rawUnits, $formatImg);
+            $nearby = $this->extractNearbyPlaces($item);
+            $item['nearby_locations'] = $nearby;
+            $item['nearby_places'] = $nearby;
+        }
+
+        return $item;
+    }
+
+    /**
+     * GET /api/all-projects — Proxies ERP api-all-projects.php with normalized missing fields.
+     */
+    public function getAllProjectsProxy(Request $request)
+    {
+        $baseUrl = rtrim(env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP')), '/');
+        $response = \Illuminate\Support\Facades\Http::timeout(10)->get("{$baseUrl}/api-all-projects.php", $request->query());
+        $payload = $response->json();
+
+        if (is_array($payload) && isset($payload['data']) && is_array($payload['data'])) {
+            $payload['data'] = array_map(
+                fn ($p) => is_array($p) ? $this->enrichErpProjectPayload($p, false) : $p,
+                $payload['data']
+            );
+        }
+
+        return response()->json($payload ?? ['success' => false, 'message' => 'Failed to load projects.'], $response->status());
+    }
+
+    /**
+     * GET /api/single-project — Proxies ERP api-single-project.php with normalized missing fields.
+     */
+    public function getSingleProjectProxy(Request $request)
+    {
+        $baseUrl = rtrim(env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP')), '/');
+        $response = \Illuminate\Support\Facades\Http::timeout(10)->get("{$baseUrl}/api-single-project.php", $request->query());
+        $payload = $response->json();
+
+        if (is_array($payload) && isset($payload['data']) && is_array($payload['data'])) {
+            $payload['data'] = $this->enrichErpProjectPayload($payload['data'], true);
+        }
+
+        return response()->json($payload ?? ['success' => false, 'message' => 'Failed to load project.'], $response->status());
     }
 }
 

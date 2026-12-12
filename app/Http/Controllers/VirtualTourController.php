@@ -27,6 +27,16 @@ class VirtualTourController extends Controller
         }
     }
 
+    private function formatTour(VirtualTour $tour): array
+    {
+        $data = $tour->toArray();
+        $data['project_id'] = $tour->project_id ? (int) $tour->project_id : null;
+        $data['project_name'] = $tour->project_name ?: ($tour->title ?? '');
+        $data['location'] = $tour->location ?? '';
+
+        return $data;
+    }
+
     /**
      * Get all tours — first try DB, then fallback to JSON
      */
@@ -46,7 +56,11 @@ class VirtualTourController extends Controller
                     if (!empty($image) && strpos($image, 'http') !== 0) {
                         $tour['image'] = rtrim(config('app.url'), '/') . '/' . ltrim($image, '/');
                     }
+                    $tour['project_id'] = isset($tour['project_id']) ? (int) $tour['project_id'] : null;
+                    $tour['project_name'] = $tour['project_name'] ?? ($tour['title'] ?? '');
+                    $tour['location'] = $tour['location'] ?? '';
                 }
+                unset($tour);
                 
                 return response()->json([
                     "success" => true,
@@ -59,7 +73,7 @@ class VirtualTourController extends Controller
         return response()->json([
             "success" => true,
             "message" => "All tours loaded successfully.",
-            "tours" => $tours
+            "tours" => $tours->map(fn (VirtualTour $tour) => $this->formatTour($tour))->values()
         ]);
     }
 
@@ -93,23 +107,51 @@ class VirtualTourController extends Controller
         return response()->json([
             "success" => true,
             "message" => "Tour loaded successfully.",
-            "tour" => $virtualTour
+            "tour" => $this->formatTour($virtualTour)
         ]);
     }
 
     public function store(Request $request)
     {
-        $virtualTour = VirtualTour::create($request->all());
-        return response()->json(["success" => true, "virtualTour" => $virtualTour], 201);
+        $validated = $request->validate([
+            'project_id'   => 'nullable|integer',
+            'project_name' => 'nullable|string|max:255',
+            'location'     => 'nullable|string|max:255',
+            'tag'          => 'nullable|string|max:255',
+            'status'       => 'nullable|boolean',
+            'title'        => 'required|string|max:255',
+            'description'  => 'nullable|string',
+            'image'        => 'nullable|string|max:500',
+            'btnLabel'     => 'nullable|string|max:255',
+            'link'         => 'nullable|string|max:500',
+            'reverse'      => 'nullable|boolean',
+        ]);
+
+        $virtualTour = VirtualTour::create($validated);
+        return response()->json(["success" => true, "virtualTour" => $this->formatTour($virtualTour)], 201);
     }
 
     public function update(Request $request, $id)
     {
+        $validated = $request->validate([
+            'project_id'   => 'nullable|integer',
+            'project_name' => 'nullable|string|max:255',
+            'location'     => 'nullable|string|max:255',
+            'tag'          => 'nullable|string|max:255',
+            'status'       => 'nullable|boolean',
+            'title'        => 'sometimes|string|max:255',
+            'description'  => 'nullable|string',
+            'image'        => 'nullable|string|max:500',
+            'btnLabel'     => 'nullable|string|max:255',
+            'link'         => 'nullable|string|max:500',
+            'reverse'      => 'nullable|boolean',
+        ]);
+
         $virtualTour = VirtualTour::updateOrCreate(
             ['id' => $id],
-            $request->all()
+            $validated
         );
-        return response()->json(["success" => true, "virtualTour" => $virtualTour]);
+        return response()->json(["success" => true, "virtualTour" => $this->formatTour($virtualTour)]);
     }
 
     public function destroy($id)
@@ -121,22 +163,25 @@ class VirtualTourController extends Controller
     }
 
     public function getVrExperiences()
-{
-    $tours = VirtualTour::all();
+    {
+        $tours = VirtualTour::all();
 
-    $data = $tours->map(function ($item) {
-        return [
-            'id'           => $item->id,
-            'project_name' => $item->title,
-            'location'     => $item->tag ?? $item->description ?? '',
-            'link'         => $item->link ?? '',
-        ];
-    });
+        $data = $tours->map(function ($item) {
+            return [
+                'id'           => $item->id,
+                'project_id'   => $item->project_id ? (int) $item->project_id : null,
+                'project_name' => $item->project_name ?: $item->title,
+                'location'     => $item->location ?? '',
+                'title'        => $item->title,
+                'image'        => $item->image,
+                'link'         => $item->link ?? '',
+            ];
+        });
 
-    return response()->json([
-        'success' => true,
-        'data'    => $data,
-    ]);
-}
+        return response()->json([
+            'success' => true,
+            'data'    => $data,
+        ]);
+    }
 
 }

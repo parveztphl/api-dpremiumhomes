@@ -14,7 +14,7 @@ return new class extends Migration
             $table->integer('user_id');
             $table->string('user_name');
             $table->string('user_email');
-            $table->decimal('amount', 12, 2);
+            $table->decimal('amount', 16, 2)->nullable();
             $table->timestamps();
 
             $table->foreign('auction_id')

@@ -14,14 +14,16 @@ class VerifyOtpMail extends Mailable
 
     public string $otp;
     public string $projectName;
+    public ?string $customSubject;
 
     /**
      * Create a new message instance.
      */
-    public function __construct(string $otp, string $projectName = 'The Premium Homes LTD')
+    public function __construct(string $otp, string $projectName = 'The Premium Homes LTD', ?string $customSubject = null)
     {
         $this->otp = $otp;
         $this->projectName = $projectName;
+        $this->customSubject = $customSubject;
     }
 
     /**
@@ -34,7 +36,7 @@ class VerifyOtpMail extends Mailable
 
         return new Envelope(
             from: new \Illuminate\Mail\Mailables\Address($fromAddress, $fromName),
-            subject: "Your Email Verification Code - {$this->projectName}",
+            subject: $this->customSubject ?? "Your Email Verification Code - {$this->projectName}",
         );
     }
 

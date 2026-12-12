@@ -290,17 +290,43 @@ class ErpClientService
                     if (!empty($apiData['success']) && !empty($apiData['client']['savedProperties'])) {
                         $fallbackProps = $apiData['client']['savedProperties'];
                         $erpBaseUrl = rtrim(env('ERP_SYSTEM_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'), '/');
+                        $staticFallbackUser = ($leadId ? self::findStaticUser($leadId) : null)
+                            ?? ($email ? self::findStaticUser($email) : null)
+                            ?? ($phone ? self::findStaticUser($phone) : null);
+                        $staticFallbackProps = $staticFallbackUser['savedProperties'] ?? [];
+
                         foreach ($fallbackProps as &$prop) {
                             if (isset($prop['image']) && str_contains($prop['image'], 'api.dpremiumhomes.com/assets/Property/')) {
                                 $filename = basename(parse_url($prop['image'], PHP_URL_PATH));
                                 $prop['image'] = $erpBaseUrl . "/public/uploads/projects/" . $filename;
                             }
 
-                            if (!empty($prop['flatSize'])) {
-                                $cVal = preg_replace('/[^\d.]/', '', (string)$prop['flatSize']);
-                                if ($cVal !== '' && is_numeric($cVal) && (float)$cVal > 0) {
-                                    $prop['flatSize'] = (string)(float)$cVal . ' sqft';
+                            $rawSize = $prop['flatSize'] ?? $prop['size_sqft'] ?? $prop['sqft'] ?? '';
+                            if (empty($rawSize) && !empty($staticFallbackProps)) {
+                                $propFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $prop['flatNo'] ?? ''));
+                                $matchedStatic = collect($staticFallbackProps)->first(function ($sp) use ($prop, $propFlat) {
+                                    $spFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $sp['flatNo'] ?? ''));
+                                    if ($propFlat && $spFlat && $propFlat === $spFlat) {
+                                        return true;
+                                    }
+                                    return !empty($prop['name']) && strtolower(trim($sp['name'] ?? '')) === strtolower(trim($prop['name']));
+                                }) ?? ($staticFallbackProps[0] ?? null);
+
+                                if ($matchedStatic) {
+                                    $rawSize = $matchedStatic['flatSize'] ?? $matchedStatic['size_sqft'] ?? $matchedStatic['sqft'] ?? '';
                                 }
+                            }
+
+                            $cVal = preg_replace('/[^\d.]/', '', (string) $rawSize);
+                            if ($cVal !== '' && is_numeric($cVal) && (float) $cVal > 0) {
+                                $numSqft = (float) $cVal;
+                                $prop['flatSize'] = (string) $numSqft . ' sqft';
+                                $prop['size_sqft'] = floor($numSqft) == $numSqft ? (int) $numSqft : $numSqft;
+                                $prop['sqft'] = $prop['size_sqft'];
+                            } else {
+                                $prop['flatSize'] = (string) ($prop['flatSize'] ?? '');
+                                $prop['size_sqft'] = null;
+                                $prop['sqft'] = null;
                             }
                         }
                         unset($prop);
@@ -448,11 +474,27 @@ class ErpClientService
             }
 
             // Format flatSize without trailing zeros (e.g. 1630.0000 -> 1630 sqft, 1630.5000 -> 1630.5 sqft)
-            $rawSqft = $flat && !empty($flat->sqft) ? $flat->sqft : ($matchedProp['flatSize'] ?? '');
-            $cleanSqft = preg_replace('/[^\d.]/', '', (string)$rawSqft);
-            $flatSizeFormatted = ($cleanSqft !== '' && is_numeric($cleanSqft) && (float)$cleanSqft > 0)
-                ? ((string)(float)$cleanSqft . ' sqft')
-                : (!empty($matchedProp['flatSize']) ? $matchedProp['flatSize'] : '');
+            $rawSqft = null;
+            foreach ([$flat->sqft ?? null, $flat->flat_size ?? null, $flat->size ?? null, $booking->sqft ?? null, $booking->flat_size ?? null, $matchedProp['flatSize'] ?? null, $matchedProp['size_sqft'] ?? null, $matchedProp['sqft'] ?? null] as $candidateSize) {
+                $cleanCandidate = preg_replace('/[^\d.]/', '', (string) ($candidateSize ?? ''));
+                if ($cleanCandidate !== '' && is_numeric($cleanCandidate) && (float) $cleanCandidate > 0) {
+                    $rawSqft = $cleanCandidate;
+                    break;
+                }
+            }
+
+            $numericSqft = null;
+            if ($rawSqft !== null) {
+                $floatSqft = (float) $rawSqft;
+                $numericSqft = floor($floatSqft) == $floatSqft ? (int) $floatSqft : $floatSqft;
+                $flatSizeFormatted = (string) $floatSqft . ' sqft';
+            } else {
+                $flatSizeFormatted = !empty($matchedProp['flatSize']) ? (string) $matchedProp['flatSize'] : '';
+            }
+
+            $flatBedrooms = $flat->bedrooms ?? $flat->beds ?? $matchedProp['bedrooms'] ?? $matchedProp['beds'] ?? null;
+            $flatBathrooms = $flat->bathrooms ?? $flat->baths ?? $matchedProp['bathrooms'] ?? $matchedProp['baths'] ?? null;
+            $flatBalcony = $flat->balcony ?? $flat->balconies ?? $matchedProp['balcony'] ?? $matchedProp['balconies'] ?? null;
 
             $savedProperties[] = [
                 "id"                   => (int)($project->id ?? $booking->project_id),
@@ -462,6 +504,11 @@ class ErpClientService
                 "image"                => $image,
                 "flatNo"               => $flat->flat_name ?? '',
                 "flatSize"             => $flatSizeFormatted,
+                "size_sqft"            => $numericSqft,
+                "sqft"                 => $numericSqft,
+                "bedrooms"             => $flatBedrooms !== null && $flatBedrooms !== '' ? (int) $flatBedrooms : null,
+                "bathrooms"            => $flatBathrooms !== null && $flatBathrooms !== '' ? (int) $flatBathrooms : null,
+                "balcony"              => $flatBalcony !== null && $flatBalcony !== '' ? (int) $flatBalcony : null,
                 "price"                => number_format($flatPrice),
                 "total_payable"        => number_format($totalPayable),
                 "partial_payment"      => number_format($totalPaid),
@@ -503,10 +550,19 @@ class ErpClientService
                     $prop['image'] = $erpBaseUrl . "/public/uploads/projects/" . $filename;
                 }
 
-                if (!empty($prop['flatSize'])) {
-                    $cVal = preg_replace('/[^\d.]/', '', (string)$prop['flatSize']);
-                    if ($cVal !== '' && is_numeric($cVal) && (float)$cVal > 0) {
-                        $prop['flatSize'] = (string)(float)$cVal . ' sqft';
+                $rawPropSize = $prop['flatSize'] ?? $prop['size_sqft'] ?? $prop['sqft'] ?? '';
+                $cVal = preg_replace('/[^\d.]/', '', (string)$rawPropSize);
+                if ($cVal !== '' && is_numeric($cVal) && (float)$cVal > 0) {
+                    $numVal = (float)$cVal;
+                    $prop['flatSize'] = (string)$numVal . ' sqft';
+                    $prop['size_sqft'] = floor($numVal) == $numVal ? (int)$numVal : $numVal;
+                    $prop['sqft'] = $prop['size_sqft'];
+                } else {
+                    if (!array_key_exists('size_sqft', $prop)) {
+                        $prop['size_sqft'] = null;
+                    }
+                    if (!array_key_exists('sqft', $prop)) {
+                        $prop['sqft'] = null;
                     }
                 }
             }

@@ -11,13 +11,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('project_notice_views', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('project_notice_id')->constrained()->onDelete('cascade');
-            $table->unsignedBigInteger('user_id')->nullable();
-            $table->string('ip_address')->nullable();
-            $table->timestamps();
-        });
+        if (!Schema::hasTable('project_notice_views')) {
+            Schema::create('project_notice_views', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('project_notice_id')->constrained()->onDelete('cascade');
+                $table->unsignedBigInteger('user_id')->nullable();
+                $table->string('ip_address')->nullable();
+                $table->timestamps();
+            });
+        }
     }
 
     /**

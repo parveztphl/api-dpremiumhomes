@@ -8,9 +8,11 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 
 class AuthController extends Controller
@@ -158,6 +160,7 @@ class AuthController extends Controller
                     'name' => $user->name,
                     'email' => $user->email,
                     'phone' => $user->phone,
+                    'profile_photo' => $user->profile_photo ? asset('storage/' . $user->profile_photo) : null,
                     'is_client' => (bool) $user->is_client,
                     'isClient' => (bool) $user->is_client,
                     'is_verified' => (bool) $user->is_verified,
@@ -233,20 +236,274 @@ class AuthController extends Controller
     }
 
     /**
+     * Send a 6-digit password reset OTP to the registered email.
+     */
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => ['required', 'string', 'email'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $email = strtolower(trim($request->email));
+
+        $user = User::where('email', $email)->first();
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'User not found.',
+            ], 404);
+        }
+
+        // Cooldown check: 60 seconds
+        $existing = DB::table('password_reset_tokens')->where('email', $email)->first();
+        if ($existing && $existing->created_at && Carbon::parse($existing->created_at)->gte(Carbon::now()->subSeconds(60))) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Please wait before requesting a new password reset code.',
+            ], 429);
+        }
+
+        $otp = (string) random_int(100000, 999999);
+
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $email],
+            [
+                'token' => Hash::make($otp),
+                'created_at' => Carbon::now(),
+            ]
+        );
+
+        $this->sendOtpEmail($user->email, $otp, 'Your Password Reset Code - The Premium Homes LTD');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'A 6-digit password reset code has been sent to your email.',
+            'data' => [
+                'email' => $user->email,
+            ],
+        ], 200);
+    }
+
+    /**
+     * Verify the 6-digit password reset OTP before resetting the password.
+     */
+    public function verifyForgotPasswordOtp(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => ['required', 'string', 'email'],
+            'otp' => ['required', 'digits:6'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $email = strtolower(trim($request->email));
+        $result = $this->validatePasswordResetOtp($email, (string) $request->otp);
+        if ($result instanceof JsonResponse) {
+            return $result;
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'OTP verified successfully. You may now reset your password.',
+            'data' => [
+                'email' => $email,
+            ],
+        ], 200);
+    }
+
+    /**
+     * Verify the 6-digit OTP and directly update the user's password.
+     */
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'email' => ['required', 'string', 'email'],
+            'otp' => ['required', 'digits:6'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $email = strtolower(trim($request->email));
+        $result = $this->validatePasswordResetOtp($email, (string) $request->otp);
+        if ($result instanceof JsonResponse) {
+            return $result;
+        }
+
+        /** @var User $user */
+        $user = $result;
+        $user->password = $request->password;
+        $user->save();
+
+        // Invalidate OTP and revoke existing auth tokens
+        DB::table('password_reset_tokens')->where('email', $email)->delete();
+        $user->tokens()->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Password has been reset successfully.',
+        ], 200);
+    }
+
+    /**
+     * Change the authenticated user's password after verifying their current password.
+     */
+    public function changePassword(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:6', 'confirmed', 'different:current_password'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $user = $request->user();
+
+        if (empty($user->password) || !Hash::check($request->current_password, $user->password)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Current password is incorrect.',
+            ], 400);
+        }
+
+        $user->password = $request->password;
+        $user->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Password changed successfully.',
+        ], 200);
+    }
+
+    /**
+     * Logout the authenticated user by revoking their current Sanctum token (or all tokens if all_devices=true).
+     */
+    public function logout(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if ($request->boolean('all_devices')) {
+            $user->tokens()->delete();
+        } else {
+            $user->currentAccessToken()?->delete();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Logged out successfully.',
+        ], 200);
+    }
+
+    /**
+     * Upload and update the authenticated user's profile photo.
+     */
+    public function updateProfilePhoto(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'photo' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed.',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $oldPhoto = $user->profile_photo;
+
+        $path = $request->file('photo')->store('profile-photos', 'public');
+
+        $user->profile_photo = $path;
+        $user->save();
+
+        if ($oldPhoto && Storage::disk('public')->exists($oldPhoto)) {
+            Storage::disk('public')->delete($oldPhoto);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Profile photo updated successfully.',
+            'data' => [
+                'profile_photo' => $path,
+                'profile_photo_url' => asset('storage/' . $path),
+            ],
+        ], 200);
+    }
+
+    /**
+     * Validate user existence, OTP expiry (10 minutes), and OTP hash for password reset.
+     */
+    private function validatePasswordResetOtp(string $email, string $otp): User|JsonResponse
+    {
+        $user = User::where('email', $email)->first();
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'message' => 'User not found.',
+            ], 404);
+        }
+
+        $record = DB::table('password_reset_tokens')->where('email', $email)->first();
+        if (
+            !$record
+            || !$record->created_at
+            || Carbon::now()->isAfter(Carbon::parse($record->created_at)->addMinutes(10))
+            || !Hash::check($otp, $record->token)
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid or expired password reset code.',
+            ], 400);
+        }
+
+        return $user;
+    }
+
+    /**
      * Send OTP email using form_smtp if configured, otherwise fallback to default mailer.
      *
      * @param string $recipientEmail
      * @param string $otp
+     * @param string|null $customSubject
      * @return void
      */
-    private function sendOtpEmail(string $recipientEmail, string $otp): void
+    private function sendOtpEmail(string $recipientEmail, string $otp, ?string $customSubject = null): void
     {
         try {
             $mailerName = (!app()->runningUnitTests() && config('mail.mailers.form_smtp') && env('FORM_MAIL_USERNAME'))
                 ? 'form_smtp'
                 : config('mail.default');
 
-            Mail::mailer($mailerName)->to($recipientEmail)->send(new VerifyOtpMail($otp));
+            Mail::mailer($mailerName)->to($recipientEmail)->send(new VerifyOtpMail($otp, 'The Premium Homes LTD', $customSubject));
         } catch (\Throwable $e) {
             Log::error('OTP email sending failed: ' . $e->getMessage());
         }
