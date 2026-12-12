@@ -126,7 +126,7 @@ class UserController extends Controller
         // Verify MySQL password
         // -----------------------------------------------------
 
-        if (Hash::check($password, $dbUser->password)) {
+        if (!empty($dbUser->password) && Hash::check($password, $dbUser->password)) {
 
             // -------------------------------------------------
             // Email verification check
@@ -660,8 +660,21 @@ class UserController extends Controller
 
 
     // =========================================================
-    // 7. No user found anywhere
+    // 7. No password-based user matched
     // =========================================================
+
+    if ($dbUser && empty($dbUser->password)) {
+        $providers = array_values(array_filter([
+            $dbUser->google_id ? 'Google' : null,
+            $dbUser->facebook_id ? 'Facebook' : null,
+        ]));
+        $providerText = !empty($providers) ? implode(' or ', $providers) : 'social login';
+
+        return $this->respond([
+            "success" => false,
+            "message" => "This account uses {$providerText}. Please continue with {$providerText}."
+        ], 400);
+    }
 
     return $this->respond([
         "success" => false,

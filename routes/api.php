@@ -22,7 +22,9 @@ use App\Http\Controllers\ProjectNoticeController;
 use App\Http\Controllers\WishlistController;
 use App\Http\Controllers\InvestmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\SocialAuthController;
 use App\Http\Controllers\ConsultationBookingController;
+use App\Http\Controllers\PromotionBannerController;
 
 // ============================================================================
 // LEGACY ROUTES — Exactly mirror the old PHP API endpoints
@@ -97,6 +99,9 @@ Route::get('/blogs/{blog}', [BlogController::class, 'show']);
 Route::get('/sliders', [SliderController::class, 'index']);
 Route::get('/sliders/{slider}', [SliderController::class, 'show']);
 
+Route::get('/promotion-banners', [PromotionBannerController::class, 'index']);
+Route::get('/promotion-banners/{id}', [PromotionBannerController::class, 'show']);
+
 Route::get('/virtual-tours', [VirtualTourController::class, 'index']);
 Route::get('/virtual-tours/{virtual_tour}', [VirtualTourController::class, 'show']);
 
@@ -169,6 +174,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/sliders/{slider}', [SliderController::class, 'update']);
     Route::delete('/sliders/{slider}', [SliderController::class, 'destroy']);
 
+    Route::get('/admin/promotion-banners', [PromotionBannerController::class, 'adminIndex']);
+    Route::post('/promotion-banners', [PromotionBannerController::class, 'store']);
+    Route::match(['put', 'post'], '/promotion-banners/{id}', [PromotionBannerController::class, 'update']);
+    Route::patch('/promotion-banners/{id}/toggle-status', [PromotionBannerController::class, 'toggleStatus']);
+    Route::delete('/promotion-banners/{id}', [PromotionBannerController::class, 'destroy']);
+
     Route::post('/virtual-tours', [VirtualTourController::class, 'store']);
     Route::put('/virtual-tours/{virtual_tour}', [VirtualTourController::class, 'update']);
     Route::delete('/virtual-tours/{virtual_tour}', [VirtualTourController::class, 'destroy']);
@@ -234,6 +245,7 @@ Route::post('/investments', [InvestmentController::class, 'store']);
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/verify-otp', [AuthController::class, 'verifyOtp']);
 Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
+Route::post('/auth/social-login', [SocialAuthController::class, 'login'])->middleware('throttle:20,1');
 
 // Construction Progress API
 Route::get('/constructions/projects-progress',[ConstructionProgressController::class,'getAllProjectsProgress']);

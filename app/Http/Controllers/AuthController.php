@@ -264,7 +264,9 @@ class AuthController extends Controller
     }
 
     // Delete related email verification records
-    EmailVerification::where('email', $user->email)->delete();
+    if (!empty($user->email)) {
+        EmailVerification::where('email', $user->email)->delete();
+    }
 
     // Delete the user
     $user->delete();

@@ -490,15 +490,18 @@ class UserPaymentController extends Controller
                                         }
 
                                         $costPerSqft = (float)($summary['cost_per_sqft'] ?? 0);
-                                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+                                        $costPerShare = $clientFlatSqft > 0
+                                            ? round($costPerSqft * $clientFlatSqft, 2)
+                                            : round((float)($summary['cost_per_share'] ?? 0), 2);
+                                        $clientTotalExpense = round($costPerShare + $clientLandShare + $clientDevCharge, 2);
 
                                         // Inject project_expenses directly into the booking object
                                         $data['data'][0]['bookings'][$index]['project_expenses'] = [
-                                            'total_project_expense' => $summary['total_expense'] ?? 0,
-                                            'cost_per_share' => $summary['cost_per_share'] ?? 0,
-                                            'cost_per_sqft' => $costPerSqft,
-                                            'client_land_share_amount' => $clientLandShare,
-                                            'client_development_charge' => $clientDevCharge,
+                                            'total_project_expense' => round((float)($summary['total_expense'] ?? 0), 2),
+                                            'cost_per_share' => $costPerShare,
+                                            'cost_per_sqft' => round($costPerSqft, 2),
+                                            'client_land_share_amount' => round($clientLandShare, 2),
+                                            'client_development_charge' => round($clientDevCharge, 2),
                                             'client_flat_sqft' => $clientFlatSqft,
                                             'client_total_expense' => $clientTotalExpense,
                                         ];
@@ -682,15 +685,19 @@ class UserPaymentController extends Controller
                             \Log::error("Failed to fetch client payment info for land share: " . $e->getMessage());
                         }
                         
-                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+                        $costPerShare = $clientFlatSqft > 0
+                            ? round($costPerSqft * $clientFlatSqft, 2)
+                            : round((float)($data['data']['summary']['cost_per_share'] ?? 0), 2);
+                        $clientTotalExpense = round($costPerShare + ($clientLandShare ?? 0) + ($clientDevCharge ?? 0), 2);
 
                         if (!isset($data['data']['summary'])) {
                             $data['data']['summary'] = [];
                         }
                         
+                        $data['data']['summary']['cost_per_share'] = $costPerShare;
                         $data['data']['summary']['client_total_expense'] = $clientTotalExpense;
-                        $data['data']['summary']['client_land_share'] = $clientLandShare ?? 0;
-                        $data['data']['summary']['client_development_charge'] = $clientDevCharge ?? 0;
+                        $data['data']['summary']['client_land_share'] = round($clientLandShare ?? 0, 2);
+                        $data['data']['summary']['client_development_charge'] = round($clientDevCharge ?? 0, 2);
                                                 // Restructure so project info is at the very top of each item
                         $formattedProjectData = [
                             'project_id'   => $projectId,
