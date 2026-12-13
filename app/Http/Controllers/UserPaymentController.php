@@ -41,7 +41,7 @@ class UserPaymentController extends Controller
         $dynamicSavedProps = \App\Services\ErpClientService::buildDynamicSavedProperties($leadId, $phone, $email);
 
         try {
-            $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
+            $erpApiUrl = config('services.erp.url') ?: env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
             $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
 
             $allBookings = [];
@@ -58,6 +58,8 @@ class UserPaymentController extends Controller
                     $response = \Illuminate\Support\Facades\Http::withHeaders([
                         'x-api-key' => $erpApiKey
                     ])->get($erpApiUrl . '/api/client-payment-info', [
+                        'user_id'      => $leadId ?: ($identifier ?? null),
+                        'lead_id'      => $leadId ?: ($identifier ?? null),
                         'phone'        => $phone,
                         'project_name' => $projectName,
                         'flat_name'    => $flatName
@@ -94,7 +96,9 @@ class UserPaymentController extends Controller
                 $response = \Illuminate\Support\Facades\Http::withHeaders([
                     'x-api-key' => $erpApiKey
                 ])->get($erpApiUrl . '/api/client-payment-info', [
-                    'phone' => $phone
+                    'user_id' => $leadId ?: ($identifier ?? null),
+                    'lead_id' => $leadId ?: ($identifier ?? null),
+                    'phone'   => $phone
                 ]);
                 if ($response->successful()) {
                     $rawBodyLast = $response->body();
@@ -125,6 +129,29 @@ class UserPaymentController extends Controller
                 ]);
             }
 
+            // Ensure bookings match this client's saved properties (prevents phone collision with other users)
+            if (!empty($dynamicSavedProps) && !empty($allBookings)) {
+                $allowedFlats = [];
+                foreach ($dynamicSavedProps as $dsp) {
+                    $cleanFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $dsp['flatNo'] ?? ''));
+                    if ($cleanFlat !== '') {
+                        $allowedFlats[] = $cleanFlat;
+                    }
+                }
+                if (!empty($allowedFlats)) {
+                    $filteredBookings = [];
+                    foreach ($allBookings as $b) {
+                        $bFlat = strtoupper(preg_replace('/[^A-Z0-9]/i', '', $b['project_info']['flat_name'] ?? $b['project_info']['flat_no'] ?? ''));
+                        if (in_array($bFlat, $allowedFlats)) {
+                            $filteredBookings[] = $b;
+                        }
+                    }
+                    if (!empty($filteredBookings)) {
+                        $allBookings = $filteredBookings;
+                    }
+                }
+            }
+
             // Enrich bookings with live ERP database discount and due adjustments
             foreach ($allBookings as &$booking) {
                 $bkId = $booking['booking_id'] ?? null;
@@ -149,7 +176,8 @@ class UserPaymentController extends Controller
                     $booking['payment_info']['total_emi_discount_amount'] = $discountSum;
                     $totPrice = (float)($booking['payment_info']['total_price'] ?? 0);
                     $totPaid = (float)($booking['payment_info']['total_paid'] ?? 0);
-                    $booking['payment_info']['total_due'] = max(0, $totPrice - $totPaid - $discountSum);
+                    $totPayable = (float)($booking['payment_info']['total_payable'] ?? ($totPrice - ($booking['payment_info']['discount_amount'] ?? 0)));
+                    $booking['payment_info']['total_due'] = max(0, $totPayable - $totPaid - $discountSum);
 
                     if (isset($booking['payment_info']['emi_info'])) {
                         $emiInfo = &$booking['payment_info']['emi_info'];
@@ -327,6 +355,9 @@ class UserPaymentController extends Controller
                     if (isset($pInfo['total_price'])) {
                         $sp['price'] = number_format((float)$pInfo['total_price']);
                     }
+                    if (isset($pInfo['total_payable'])) {
+                        $sp['total_payable'] = number_format((float)$pInfo['total_payable']);
+                    }
                     if (isset($eInfo['number_of_emis_paid'])) {
                         $sp['emi_completed'] = (string)$eInfo['number_of_emis_paid'];
                     }
@@ -344,13 +375,30 @@ class UserPaymentController extends Controller
             }
             unset($sp);
 
+            // Ensure client identity is accurate from resolved client
+            if ($clientInfoPayload) {
+                if (!empty($clientName)) $clientInfoPayload['client_name'] = $clientName;
+                if (!empty($leadId)) $clientInfoPayload['lead_id'] = (string)$leadId;
+                if (!empty($phone)) $clientInfoPayload['phone'] = $phone;
+                if (!empty($email)) $clientInfoPayload['email'] = $email;
+            } else {
+                $clientInfoPayload = [
+                    'lead_id'     => (string)$leadId,
+                    'client_name' => $clientName,
+                    'phone'       => $phone,
+                    'email'       => $email,
+                    'company'     => '',
+                    'designation' => ''
+                ];
+            }
+
             // Construct the unified data object
             $data = [
                 'success' => true,
                 'message' => 'Dynamic payment data loaded.',
                 'data' => [
                     [
-                        'client_info' => $clientInfoPayload ?: [],
+                        'client_info' => $clientInfoPayload,
                         'bookings' => $allBookings
                     ]
                 ]
@@ -393,15 +441,18 @@ class UserPaymentController extends Controller
                                         }
 
                                         $costPerSqft = (float)($summary['cost_per_sqft'] ?? 0);
-                                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+                                        $costPerShare = $clientFlatSqft > 0
+                                            ? round($costPerSqft * $clientFlatSqft, 2)
+                                            : round((float)($summary['cost_per_share'] ?? 0), 2);
+                                        $clientTotalExpense = round($costPerShare + $clientLandShare + $clientDevCharge, 2);
 
                                         // Inject project_expenses directly into the booking object
                                         $data['data'][0]['bookings'][$index]['project_expenses'] = [
-                                            'total_project_expense' => $summary['total_expense'] ?? 0,
-                                            'cost_per_share' => $summary['cost_per_share'] ?? 0,
-                                            'cost_per_sqft' => $costPerSqft,
-                                            'client_land_share_amount' => $clientLandShare,
-                                            'client_development_charge' => $clientDevCharge,
+                                            'total_project_expense' => round((float)($summary['total_expense'] ?? 0), 2),
+                                            'cost_per_share' => $costPerShare,
+                                            'cost_per_sqft' => round($costPerSqft, 2),
+                                            'client_land_share_amount' => round($clientLandShare, 2),
+                                            'client_development_charge' => round($clientDevCharge, 2),
                                             'client_flat_sqft' => $clientFlatSqft,
                                             'client_total_expense' => $clientTotalExpense,
                                         ];
@@ -494,7 +545,7 @@ class UserPaymentController extends Controller
         }
 
         try {
-            $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
+            $erpApiUrl = config('services.erp.url') ?: env('ERP_SYSTEM_URL', env('ERP_API_URL', 'http://127.0.0.1/TPHL-ERP'));
             $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
 
             $allProjectExpenses = [];
@@ -584,15 +635,19 @@ class UserPaymentController extends Controller
                             \Log::error("Failed to fetch client payment info for land share: " . $e->getMessage());
                         }
                         
-                        $clientTotalExpense = $costPerSqft * $clientFlatSqft;
+                        $costPerShare = $clientFlatSqft > 0
+                            ? round($costPerSqft * $clientFlatSqft, 2)
+                            : round((float)($data['data']['summary']['cost_per_share'] ?? 0), 2);
+                        $clientTotalExpense = round($costPerShare + ($clientLandShare ?? 0) + ($clientDevCharge ?? 0), 2);
 
                         if (!isset($data['data']['summary'])) {
                             $data['data']['summary'] = [];
                         }
                         
+                        $data['data']['summary']['cost_per_share'] = $costPerShare;
                         $data['data']['summary']['client_total_expense'] = $clientTotalExpense;
-                        $data['data']['summary']['client_land_share'] = $clientLandShare ?? 0;
-                        $data['data']['summary']['client_development_charge'] = $clientDevCharge ?? 0;
+                        $data['data']['summary']['client_land_share'] = round($clientLandShare ?? 0, 2);
+                        $data['data']['summary']['client_development_charge'] = round($clientDevCharge ?? 0, 2);
                                                 // Restructure so project info is at the very top of each item
                         $formattedProjectData = [
                             'project_id'   => $projectId,

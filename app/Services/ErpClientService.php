@@ -101,9 +101,12 @@ class ErpClientService
             $onboardQuery = DB::connection('erp_db')->table('onboard_clients');
             if ($email) {
                 $onboardQuery->where(function ($q) use ($email) {
-                    $q->where('email', $email)
-                      ->orWhere('login_email', $email);
-                });
+                    $q->whereRaw('LOWER(login_email) = ?', [$email])
+                      ->orWhereRaw('LOWER(email) = ?', [$email]);
+                })
+                ->orderByRaw('LOWER(login_email) = ? DESC', [$email])
+                ->orderByDesc('updated_at')
+                ->orderByDesc('id');
             } elseif (strlen($cleanPhone) >= 8) {
                 // Find lead by phone first, then find onboard
                 $leadByPhone = DB::connection('erp_db')->table('leads')
@@ -185,7 +188,7 @@ class ErpClientService
         // 3.5. If not resolved via local ERP DB, query ERP REST API
         if (!$result['lead_id'] && !$result['onboard_client']) {
             try {
-                $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'));
+                $erpApiUrl = config('services.erp.url') ?: env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'));
                 $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
 
                 $res = \Illuminate\Support\Facades\Http::withHeaders([
@@ -229,16 +232,54 @@ class ErpClientService
                     ->where('lead_id', (int)$leadId)
                     ->whereNull('deleted_at')
                     ->where('booking_status', '!=', 'cancelled')
+                    ->orderByRaw("(booking_status = 'completed') DESC, id DESC")
                     ->get();
             } catch (\Exception $e) {
                 \Log::warning("ErpClientService: Failed to get bookings for lead $leadId: " . $e->getMessage());
             }
         }
 
+        // Check if current lead has a completed/paid booking, or if phone has a better completed booking
+        $hasPaidOrCompleted = $bookings->contains(function ($bk) {
+            return ($bk->booking_status ?? '') === 'completed' || strtolower($bk->payment_status ?? '') === 'paid';
+        });
+
+        if ((!$hasPaidOrCompleted || $bookings->isEmpty()) && $phone) {
+            try {
+                $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
+                if (strlen($cleanPhone) >= 8) {
+                    $last8 = substr($cleanPhone, -8);
+                    $phoneBookings = DB::connection('erp_db')->table('lead_bookings as lb')
+                        ->join('leads as l', 'lb.lead_id', '=', 'l.id')
+                        ->where(function ($q) use ($last8) {
+                            $q->where('l.phone', 'LIKE', "%{$last8}%")
+                              ->orWhere('l.phone_number', 'LIKE', "%{$last8}%");
+                        })
+                        ->whereNull('lb.deleted_at')
+                        ->where('lb.booking_status', '!=', 'cancelled')
+                        ->orderByRaw("(lb.booking_status = 'completed') DESC, (lb.payment_status = 'paid') DESC, lb.id DESC")
+                        ->select('lb.*')
+                        ->get();
+
+                    $completedPhoneBk = $phoneBookings->first(function ($pb) {
+                        return ($pb->booking_status ?? '') === 'completed' || strtolower($pb->payment_status ?? '') === 'paid';
+                    });
+
+                    if ($completedPhoneBk && !$hasPaidOrCompleted) {
+                        $bookings = collect([$completedPhoneBk]);
+                    } elseif ($bookings->isEmpty()) {
+                        $bookings = $phoneBookings;
+                    }
+                }
+            } catch (\Exception $e) {
+                \Log::warning("ErpClientService: Failed to get bookings by phone: " . $e->getMessage());
+            }
+        }
+
         // If local bookings DB failed or empty, try ERP REST API
         if ($bookings->isEmpty() && ($leadId || $email || $phone)) {
             try {
-                $erpApiUrl = env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'));
+                $erpApiUrl = config('services.erp.url') ?: env('ERP_SYSTEM_URL', env('ERP_API_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'));
                 $erpApiKey = env('ERP_API_KEY', 'tphl_erp_key_9f8e7d6c5b4a392817065');
 
                 $res = \Illuminate\Support\Facades\Http::withHeaders([
@@ -257,7 +298,15 @@ class ErpClientService
                                 $filename = basename(parse_url($prop['image'], PHP_URL_PATH));
                                 $prop['image'] = $erpBaseUrl . "/public/uploads/projects/" . $filename;
                             }
+
+                            if (!empty($prop['flatSize'])) {
+                                $cVal = preg_replace('/[^\d.]/', '', (string)$prop['flatSize']);
+                                if ($cVal !== '' && is_numeric($cVal) && (float)$cVal > 0) {
+                                    $prop['flatSize'] = (string)(float)$cVal . ' sqft';
+                                }
+                            }
                         }
+                        unset($prop);
                         return $fallbackProps;
                     }
                 }
@@ -326,6 +375,9 @@ class ErpClientService
             try {
                 $payments = DB::connection('erp_db')->table('lead_payments')
                     ->where('booking_id', $booking->id)
+                    ->where(function ($q) {
+                        $q->whereNull('is_trashed')->orWhere('is_trashed', 0);
+                    })
                     ->whereIn('payment_status', ['paid', 'partially_paid', 'pending'])
                     ->where(function ($q) {
                         $q->where('verification_status', '!=', 'rejected')
@@ -398,6 +450,13 @@ class ErpClientService
                 $image = $matchedProp['image'] ?? '';
             }
 
+            // Format flatSize without trailing zeros (e.g. 1630.0000 -> 1630 sqft, 1630.5000 -> 1630.5 sqft)
+            $rawSqft = $flat && !empty($flat->sqft) ? $flat->sqft : ($matchedProp['flatSize'] ?? '');
+            $cleanSqft = preg_replace('/[^\d.]/', '', (string)$rawSqft);
+            $flatSizeFormatted = ($cleanSqft !== '' && is_numeric($cleanSqft) && (float)$cleanSqft > 0)
+                ? ((string)(float)$cleanSqft . ' sqft')
+                : (!empty($matchedProp['flatSize']) ? $matchedProp['flatSize'] : '');
+
             $savedProperties[] = [
                 "id"                   => (int)($project->id ?? $booking->project_id),
                 "slug"                 => $project->slug ?? '',
@@ -405,8 +464,9 @@ class ErpClientService
                 "location"             => $matchedProp['location'] ?? '',
                 "image"                => $image,
                 "flatNo"               => $flat->flat_name ?? '',
-                "flatSize"             => $flat && $flat->sqft ? $flat->sqft . ' sqft' : '',
-                "price"                => number_format($totalPayable),
+                "flatSize"             => $flatSizeFormatted,
+                "price"                => number_format($flatPrice),
+                "total_payable"        => number_format($totalPayable),
                 "partial_payment"      => number_format($totalPaid),
                 "due_payment"          => number_format($totalDue),
                 "discount"             => $discountAmount ? number_format($discountAmount) : '',
@@ -437,7 +497,7 @@ class ErpClientService
             $savedProperties = $matchedStaticUser['savedProperties'];
         }
 
-        // Sanitize any wrong image paths that leaked from ERP API or user.json
+        // Sanitize any wrong image paths that leaked from ERP API or user.json, and clean flatSize formatting
         if (!empty($savedProperties)) {
             $erpBaseUrl = rtrim(env('ERP_SYSTEM_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'), '/');
             foreach ($savedProperties as &$prop) {
@@ -445,7 +505,15 @@ class ErpClientService
                     $filename = basename(parse_url($prop['image'], PHP_URL_PATH));
                     $prop['image'] = $erpBaseUrl . "/public/uploads/projects/" . $filename;
                 }
+
+                if (!empty($prop['flatSize'])) {
+                    $cVal = preg_replace('/[^\d.]/', '', (string)$prop['flatSize']);
+                    if ($cVal !== '' && is_numeric($cVal) && (float)$cVal > 0) {
+                        $prop['flatSize'] = (string)(float)$cVal . ' sqft';
+                    }
+                }
             }
+            unset($prop);
         }
 
         return $savedProperties;
