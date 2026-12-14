@@ -492,7 +492,6 @@ class ErpClientService
             ];
         }
 
-        // If no booking was processed but static properties exist
         if (empty($savedProperties) && $matchedStaticUser && !empty($matchedStaticUser['savedProperties'])) {
             $savedProperties = $matchedStaticUser['savedProperties'];
         }
