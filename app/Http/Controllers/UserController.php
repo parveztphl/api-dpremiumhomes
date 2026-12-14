@@ -189,40 +189,37 @@ class UserController extends Controller
 
     try {
 
-        $onboard = DB::connection('erp_db')
+        $onboardMatches = DB::connection('erp_db')
             ->table('onboard_clients')
             ->where(function ($query) use ($emailLower) {
                 $query
                     ->whereRaw('LOWER(login_email) = ?', [$emailLower])
                     ->orWhereRaw('LOWER(email) = ?', [$emailLower]);
             })
-            ->first();
+            ->orderByRaw('LOWER(login_email) = ? DESC', [$emailLower])
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->get();
 
-        if ($onboard) {
+        if ($onboardMatches->isNotEmpty()) {
 
             // -------------------------------------------------
-            // Verify ERP password
+            // Verify ERP password across matching accounts
             // -------------------------------------------------
 
+            $onboard = null;
             $isPasswordValid = false;
 
-            // Bcrypt / hashed password
-            if (
-                !empty($onboard->password)
-                && password_verify($password, $onboard->password)
-            ) {
-                $isPasswordValid = true;
+            foreach ($onboardMatches as $candidate) {
+                $candPass = $candidate->password ?? '';
+                if (($candPass !== '' && password_verify($password, $candPass)) || (isset($candidate->password) && $candPass === $password)) {
+                    $onboard = $candidate;
+                    $isPasswordValid = true;
+                    break;
+                }
             }
 
-            // Legacy plain-text password fallback
-            elseif (
-                isset($onboard->password)
-                && $onboard->password === $password
-            ) {
-                $isPasswordValid = true;
-            }
-
-            if (!$isPasswordValid) {
+            if (!$isPasswordValid || !$onboard) {
                 return $this->respond([
                     "success" => false,
                     "message" => "Invalid password!"
