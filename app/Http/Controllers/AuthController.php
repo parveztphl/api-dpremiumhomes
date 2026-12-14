@@ -421,11 +421,12 @@ class AuthController extends Controller
     }
 
     /**
-     * Upload and update the authenticated user's profile photo.
+     * Upload and update a user's profile photo (by user_id input or authenticated user).
      */
     public function updateProfilePhoto(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
+            'user_id' => ['nullable', 'string'],
             'photo' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
         ]);
 
@@ -437,7 +438,34 @@ class AuthController extends Controller
             ], 422);
         }
 
-        $user = $request->user();
+        $authUser = $request->user();
+        $userId = $request->input('user_id') ?? $request->input('userId');
+
+        if (!empty($userId)) {
+            $user = User::find($userId);
+            if (!$user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'User not found.',
+                ], 404);
+            }
+
+            if ($authUser instanceof User && $authUser->exists && (string) $authUser->id !== (string) $user->id) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Unauthorized to update another user\'s profile photo.',
+                ], 403);
+            }
+        } else {
+            $user = $authUser;
+            if (!$user || !$user->exists) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'User ID is required to update profile photo.',
+                ], 422);
+            }
+        }
+
         $oldPhoto = $user->profile_photo;
 
         $path = $request->file('photo')->store('profile-photos', 'public');
@@ -453,6 +481,7 @@ class AuthController extends Controller
             'success' => true,
             'message' => 'Profile photo updated successfully.',
             'data' => [
+                'user_id' => $user->id,
                 'profile_photo' => $path,
                 'profile_photo_url' => asset('storage/' . $path),
             ],

@@ -245,6 +245,9 @@ Route::post('/investments', [InvestmentController::class, 'store']);
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/verify-otp', [AuthController::class, 'verifyOtp']);
 Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+Route::post('/forgot-password/verify-otp', [AuthController::class, 'verifyForgotPasswordOtp']);
+Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 Route::post('/auth/social-login', [SocialAuthController::class, 'login'])->middleware('throttle:20,1');
 
 // Construction Progress API
@@ -286,6 +289,8 @@ Route::middleware('auth.bearer')->group(function () {
     Route::delete("/users/{userId}/wishlist/{propertyId}", [WishlistController::class, 'destroy']);
 
     // --- Referrals & User Management ---
+    Route::post('/change-password', [AuthController::class, 'changePassword']);
+    Route::post('/profile/photo', [AuthController::class, 'updateProfilePhoto']);
     Route::get("/users/{userId}/referral-details", [UserController::class, 'getReferralDetails']);
     Route::delete('/users/{id}', [AuthController::class, 'delete']);
     Route::get('/guest-users', [UserController::class, 'getGuestUsers']);
