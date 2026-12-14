@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Mail\VerifyOtpMail;
 use App\Models\EmailVerification;
 use App\Models\User;
+use App\Services\ErpClientService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -426,7 +427,7 @@ class AuthController extends Controller
     public function updateProfilePhoto(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'user_id' => ['nullable', 'string'],
+            'user_id' => ['required', 'string'],
             'photo' => ['required', 'image', 'mimes:jpeg,png,jpg,webp', 'max:2048'],
         ]);
 
@@ -439,17 +440,11 @@ class AuthController extends Controller
         }
 
         $authUser = $request->user();
-        $userId = $request->input('user_id') ?? $request->input('userId');
+        $userId = trim((string) $request->input('user_id'));
 
-        if (!empty($userId)) {
-            $user = User::find($userId);
-            if (!$user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'User not found.',
-                ], 404);
-            }
+        $user = User::find($userId);
 
+        if ($user) {
             if ($authUser instanceof User && $authUser->exists && (string) $authUser->id !== (string) $user->id) {
                 return response()->json([
                     'success' => false,
@@ -457,12 +452,62 @@ class AuthController extends Controller
                 ], 403);
             }
         } else {
-            $user = $authUser;
-            if (!$user || !$user->exists) {
+            // Fallback for ERP clients (e.g., numeric lead_id / onboard_client id)
+            $erpEmail = null;
+            $erpName = null;
+            $erpPhone = null;
+
+            $resolved = ErpClientService::resolveClient($userId);
+            if (!empty($resolved['lead_id']) || !empty($resolved['onboard_client']) || !empty($resolved['static_user'])) {
+                $erpEmail = $resolved['email'] ?: null;
+                $erpName = $resolved['name'] ?: null;
+                $erpPhone = $resolved['phone'] ?: null;
+            }
+
+            // Also support ERP clients authenticated via remote ERP HTTP API token
+            if (
+                empty($erpEmail)
+                && $authUser instanceof User
+                && !$authUser->exists
+                && (string) $authUser->id === $userId
+                && !empty($authUser->email)
+            ) {
+                $erpEmail = $authUser->email;
+                $erpName = $authUser->name ?: $erpName;
+            }
+
+            if (empty($erpEmail)) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'User ID is required to update profile photo.',
-                ], 422);
+                    'message' => 'User not found.',
+                ], 404);
+            }
+
+            // Enforce ownership for non-admin authenticated users
+            if ($authUser instanceof User) {
+                $sameId = (string) $authUser->id === $userId;
+                $sameEmail = !empty($authUser->email)
+                    && strtolower(trim($authUser->email)) === strtolower(trim($erpEmail));
+                if (!$sameId && !$sameEmail) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Unauthorized to update another user\'s profile photo.',
+                    ], 403);
+                }
+            }
+
+            $normalizedEmail = strtolower(trim($erpEmail));
+            $user = User::whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
+            if (!$user) {
+                $user = User::create([
+                    'name' => $erpName ?: 'Client',
+                    'email' => $normalizedEmail,
+                    'phone' => $erpPhone ?: null,
+                    'password' => null,
+                    'is_client' => true,
+                    'is_verified' => true,
+                    'email_verified_at' => now(),
+                ]);
             }
         }
 
@@ -481,7 +526,7 @@ class AuthController extends Controller
             'success' => true,
             'message' => 'Profile photo updated successfully.',
             'data' => [
-                'user_id' => $user->id,
+                'user_id' => $userId,
                 'profile_photo' => $path,
                 'profile_photo_url' => asset('storage/' . $path),
             ],

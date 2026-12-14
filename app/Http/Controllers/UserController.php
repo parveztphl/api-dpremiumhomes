@@ -30,6 +30,58 @@ class UserController extends Controller
     }
 
     /**
+     * Resolve a user's profile photo URL from local storage, avatar URL, ERP fields, or matching MySQL user.
+     */
+    private function resolveProfilePhotoUrl(?string $photo = null, ?string $fallback = null, ?string $email = null, $userId = null): ?string
+    {
+        $formatUrl = function (?string $raw): ?string {
+            if (empty($raw) || !is_string($raw)) {
+                return null;
+            }
+            $raw = trim($raw);
+            if ($raw === '') {
+                return null;
+            }
+            if (str_starts_with($raw, 'http://') || str_starts_with($raw, 'https://')) {
+                return $raw;
+            }
+            if (str_starts_with($raw, 'profile-photos/') || str_starts_with($raw, '/profile-photos/')) {
+                return asset('storage/' . ltrim($raw, '/'));
+            }
+            if (str_starts_with($raw, 'storage/') || str_starts_with($raw, '/storage/')) {
+                return asset(ltrim($raw, '/'));
+            }
+            $erpBaseUrl = rtrim(env('ERP_SYSTEM_URL', 'https://thepremiumhomesltd.com/TPHL-ERP'), '/');
+            return $erpBaseUrl . '/' . ltrim($raw, '/');
+        };
+
+        if ($url = $formatUrl($photo)) {
+            return $url;
+        }
+        if ($url = $formatUrl($fallback)) {
+            return $url;
+        }
+
+        // Check local users table by ID or email for uploaded profile_photo / social avatar
+        try {
+            $localUser = null;
+            if (!empty($userId)) {
+                $localUser = User::find($userId);
+            }
+            if (!$localUser && !empty($email)) {
+                $localUser = User::whereRaw('LOWER(email) = ?', [strtolower(trim($email))])->first();
+            }
+            if ($localUser) {
+                return $formatUrl($localUser->profile_photo) ?? $formatUrl($localUser->avatar);
+            }
+        } catch (\Throwable $e) {
+            // Ignore lookup errors and return null
+        }
+
+        return null;
+    }
+
+    /**
      * Legacy action-based handler: /get-user.php?action=...
      */
     public function handleAction(Request $request)
@@ -159,6 +211,7 @@ class UserController extends Controller
                 'name' => $dbUser->name,
                 'email' => $dbUser->email,
                 'phone' => $dbUser->phone,
+                'profile_photo' => $this->resolveProfilePhotoUrl($dbUser->profile_photo, $dbUser->avatar),
 
                 'is_client' => (bool) $dbUser->is_client,
                 'isClient' => (bool) $dbUser->is_client,
@@ -292,14 +345,23 @@ class UserController extends Controller
             // Build authenticated user
             // -------------------------------------------------
 
+            $onboardEmail = $onboard->login_email ?: $onboard->email;
+            $onboardId = (int) ($leadId ?: $onboard->id);
             $authenticatedUser = [
-                'id' => (int) ($leadId ?: $onboard->id),
+                'id' => $onboardId,
 
-                'email' => $onboard->login_email ?: $onboard->email,
+                'email' => $onboardEmail,
 
                 'name' => $userName,
 
                 'phone' => $phone,
+
+                'profile_photo' => $this->resolveProfilePhotoUrl(
+                    $onboard->profile_photo ?? $onboard->lead_image ?? $onboard->image ?? null,
+                    $jsonUser['profile_photo'] ?? $jsonUser['image'] ?? null,
+                    $onboardEmail,
+                    $onboardId
+                ),
 
                 'savedProperties' => $savedProperties,
 
@@ -572,6 +634,14 @@ class UserController extends Controller
                 }
 
 
+                // Ensure profile_photo is always included on ERP API login response
+                $authenticatedUser['profile_photo'] = $this->resolveProfilePhotoUrl(
+                    $authenticatedUser['profile_photo'] ?? $authenticatedUser['lead_image'] ?? $authenticatedUser['image'] ?? null,
+                    $authenticatedUser['avatar'] ?? null,
+                    $authenticatedUser['email'] ?? $emailLower,
+                    $authenticatedUser['id'] ?? null
+                );
+
                 // -------------------------------------------------
                 // Generate legacy ERP token
                 // -------------------------------------------------
@@ -660,7 +730,7 @@ class UserController extends Controller
     // 7. No password-based user matched
     // =========================================================
 
-    if ($dbUser && empty($dbUser->password)) {
+    if ($dbUser && empty($dbUser->password) && ($dbUser->google_id || $dbUser->facebook_id)) {
         $providers = array_values(array_filter([
             $dbUser->google_id ? 'Google' : null,
             $dbUser->facebook_id ? 'Facebook' : null,
@@ -705,11 +775,18 @@ class UserController extends Controller
             $leadId = $resolved['lead_id'];
             $props = ErpClientService::buildDynamicSavedProperties($leadId, $resolved['phone'], $resolved['email']);
             
+            $resolvedId = (int)($leadId ?: ($resolved['static_user']['id'] ?? $id));
             $userData = [
-                'id'              => (int)($leadId ?: ($resolved['static_user']['id'] ?? $id)),
+                'id'              => $resolvedId,
                 'name'            => $resolved['name'],
                 'phone'           => $resolved['phone'],
                 'email'           => $resolved['email'],
+                'profile_photo'   => $this->resolveProfilePhotoUrl(
+                    $resolved['static_user']['profile_photo'] ?? $resolved['static_user']['image'] ?? null,
+                    null,
+                    $resolved['email'] ?? null,
+                    $resolvedId
+                ),
                 'savedProperties' => $props,
                 'lastUpdated'     => date('Y-m-d')
             ];
@@ -736,11 +813,18 @@ class UserController extends Controller
             $leadId = $resolved['lead_id'];
             $props = ErpClientService::buildDynamicSavedProperties($leadId, $resolved['phone'], $resolved['email']);
 
+            $resolvedId = (int)($leadId ?: ($resolved['static_user']['id'] ?? 0));
             $userData = [
-                'id'              => (int)($leadId ?: ($resolved['static_user']['id'] ?? 0)),
+                'id'              => $resolvedId,
                 'name'            => $resolved['name'],
                 'phone'           => $resolved['phone'],
                 'email'           => $resolved['email'],
+                'profile_photo'   => $this->resolveProfilePhotoUrl(
+                    $resolved['static_user']['profile_photo'] ?? $resolved['static_user']['image'] ?? null,
+                    null,
+                    $resolved['email'] ?? $email,
+                    $resolvedId
+                ),
                 'savedProperties' => $props,
                 'lastUpdated'     => date('Y-m-d')
             ];
@@ -834,6 +918,7 @@ class UserController extends Controller
         // Remove passwords
         $guestUsers = array_map(function ($user) {
             unset($user['password']);
+            $user['profile_photo'] = $this->resolveProfilePhotoUrl($user['profile_photo'] ?? null, $user['avatar'] ?? null);
             return $user;
         }, $guestUsers);
 

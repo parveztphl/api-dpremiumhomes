@@ -160,6 +160,7 @@ class SocialAuthController extends Controller
                 'email' => $user->email,
                 'phone' => $user->phone,
                 'avatar' => $user->avatar,
+                'profile_photo' => $user->profile_photo ? asset('storage/' . $user->profile_photo) : $user->avatar,
                 'provider' => $provider,
                 'is_client' => (bool) $user->is_client,
                 'isClient' => (bool) $user->is_client,
