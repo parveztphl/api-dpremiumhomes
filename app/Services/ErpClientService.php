@@ -100,10 +100,14 @@ class ErpClientService
         try {
             $onboardQuery = DB::connection('erp_db')->table('onboard_clients');
             if ($email) {
-                $onboardQuery->where(function ($q) use ($email) {
-                    $q->where('email', $email)
-                      ->orWhere('login_email', $email);
-                });
+                $emailLower = strtolower(trim($email));
+                $onboardQuery->where(function ($q) use ($emailLower) {
+                    $q->whereRaw('LOWER(login_email) = ?', [$emailLower])
+                      ->orWhereRaw('LOWER(email) = ?', [$emailLower]);
+                })
+                ->orderByRaw('LOWER(login_email) = ? DESC', [$emailLower])
+                ->orderByDesc('updated_at')
+                ->orderByDesc('id');
             } elseif (strlen($cleanPhone) >= 8) {
                 // Find lead by phone first, then find onboard
                 $leadByPhone = DB::connection('erp_db')->table('leads')
