@@ -218,6 +218,20 @@ class ErpClientService
     }
 
     /**
+     * Apply unified active-booking filter (excludes deleted, cancelled, refunded, and transferred units)
+     */
+    protected static function applyActiveBookingFilter($query, string $alias = '')
+    {
+        $prefix = $alias !== '' ? ($alias . '.') : '';
+        return $query
+            ->whereNull($prefix . 'deleted_at')
+            ->whereRaw("LOWER(COALESCE({$prefix}booking_status, '')) NOT IN ('cancelled', 'canceled', 'refunded', 'transferred')")
+            ->whereRaw("({$prefix}landshare_status IS NULL OR LOWER({$prefix}landshare_status) NOT IN ('cancelled', 'canceled', 'refunded'))")
+            ->whereRaw("({$prefix}transfer_status IS NULL OR {$prefix}transfer_status = 0)")
+            ->whereRaw("NOT EXISTS (SELECT 1 FROM client_refund_requests crr WHERE crr.booking_id = {$prefix}id AND LOWER(COALESCE(crr.status, '')) IN ('approved', 'refunded', 'paid', 'completed'))");
+    }
+
+    /**
      * Build dynamic savedProperties array for a client
      * Guarantees 100% preservation of camera links, Google Sheets, Google Drive, and live financial totals
      */
@@ -229,10 +243,10 @@ class ErpClientService
         $bookings = collect();
         if ($leadId) {
             try {
-                $bookings = DB::connection('erp_db')->table('lead_bookings')
-                    ->where('lead_id', (int)$leadId)
-                    ->whereNull('deleted_at')
-                    ->where('booking_status', '!=', 'cancelled')
+                $bkQuery = DB::connection('erp_db')->table('lead_bookings')
+                    ->where('lead_id', (int)$leadId);
+                self::applyActiveBookingFilter($bkQuery);
+                $bookings = $bkQuery
                     ->orderByRaw("(booking_status = 'completed') DESC, id DESC")
                     ->get();
             } catch (\Exception $e) {
@@ -250,14 +264,14 @@ class ErpClientService
                 $cleanPhone = preg_replace('/[^0-9]/', '', $phone);
                 if (strlen($cleanPhone) >= 8) {
                     $last8 = substr($cleanPhone, -8);
-                    $phoneBookings = DB::connection('erp_db')->table('lead_bookings as lb')
+                    $phoneBkQuery = DB::connection('erp_db')->table('lead_bookings as lb')
                         ->join('leads as l', 'lb.lead_id', '=', 'l.id')
                         ->where(function ($q) use ($last8) {
                             $q->where('l.phone', 'LIKE', "%{$last8}%")
                               ->orWhere('l.phone_number', 'LIKE', "%{$last8}%");
-                        })
-                        ->whereNull('lb.deleted_at')
-                        ->where('lb.booking_status', '!=', 'cancelled')
+                        });
+                    self::applyActiveBookingFilter($phoneBkQuery, 'lb');
+                    $phoneBookings = $phoneBkQuery
                         ->orderByRaw("(lb.booking_status = 'completed') DESC, (lb.payment_status = 'paid') DESC, lb.id DESC")
                         ->select('lb.*')
                         ->get();
