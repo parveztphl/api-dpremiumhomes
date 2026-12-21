@@ -881,8 +881,12 @@ class ProjectController extends Controller
         $delivery           = (string)($p['delivery'] ?? '');
 
 
-        $mapImage = !empty($p['mapImage']) ? $formatImg($p['mapImage']) : "";
-        $brochure = !empty($p['brochureLink']) ? (str_starts_with($p['brochureLink'], 'http') ? $p['brochureLink'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochureLink'], '/')) : '';
+        $mapImage = !empty($p['mapImage'])
+            ? $formatImg($p['mapImage'])
+            : (!empty($p['map_image']) ? $formatImg($p['map_image']) : '');
+        $brochure = !empty($p['brochureLink'])
+            ? (str_starts_with($p['brochureLink'], 'http') ? $p['brochureLink'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochureLink'], '/'))
+            : (!empty($p['brochure_link']) ? (str_starts_with($p['brochure_link'], 'http') ? $p['brochure_link'] : "{$baseUrl}/public/uploads/brochures/" . ltrim($p['brochure_link'], '/')) : '');
 
         $startingPrice = $this->extractProjectStartingPrice($p, $units);
         $price = $p['price_range'] ?? $p['price'] ?? $startingPrice ?? '';
@@ -942,8 +946,8 @@ class ProjectController extends Controller
             'delivery'=>$delivery,
             'floor_wise_unit_meta' => array_values($units),
             'units' => array_values($units),
-            'project_map_location' => (string)($p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
-            'map_link' => (string)($p['map_link'] ?? $p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
+            'project_map_location' => (string)(!empty($p['project_map_location']) ? $p['project_map_location'] : (!empty($p['fullLocation']) ? $p['fullLocation'] : $locName)),
+            'map_link' => (string)(!empty($p['map_link']) ? $p['map_link'] : (!empty($p['mapLink']) ? $p['mapLink'] : '')),
             'map_image' => (string)$mapImage,
             'latitude' => (string)($p['latitude'] ?? '23.8759'),
             'longitude' => (string)($p['longitude'] ?? '90.3795'),
@@ -1117,8 +1121,8 @@ class ProjectController extends Controller
             'expected_handover_date' => $handoverDate,
             'floor_wise_unit_meta' => array_values($units),
             'units' => array_values($units),
-            'project_map_location' => (string)($p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
-            'map_link' => (string)($p['map_link'] ?? $p['project_map_location'] ?? 'https://maps.google.com/?q=23.8759,90.3795'),
+            'project_map_location' => (string)(!empty($p['project_map_location']) ? $p['project_map_location'] : (!empty($p['fullLocation']) ? $p['fullLocation'] : $locName)),
+            'map_link' => (string)(!empty($p['map_link']) ? $p['map_link'] : (!empty($p['mapLink']) ? $p['mapLink'] : '')),
             'map_image' => (string)$mapImage,
             'latitude' => (string)($p['latitude'] ?? '23.8759'),
             'longitude' => (string)($p['longitude'] ?? '90.3795'),
