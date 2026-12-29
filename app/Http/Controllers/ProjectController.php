@@ -937,6 +937,8 @@ class ProjectController extends Controller
         $floorPlanImages = $this->extractFloorPlanImages($p, $units, $formatImg);
         $galleryImages = $this->extractGalleryImages($p, $formatImg);
         $amenitiesImage = !empty($p['amenities_image']) ? $formatImg($p['amenities_image']) : (!empty($p['amenitiesImage']) ? $formatImg($p['amenitiesImage']) : '');
+        $specificationImage = !empty($p['specification_image']) ? $formatImg($p['specification_image']) : (!empty($p['specificationImage']) ? $formatImg($p['specificationImage']) : '');
+        $getInTouchImage = !empty($p['get_in_touch_image']) ? $formatImg($p['get_in_touch_image']) : (!empty($p['getInTouchImage']) ? $formatImg($p['getInTouchImage']) : '');
         $nearbyPlaces = $this->extractNearbyPlaces($p, $formatImg);
         $topBeds = $this->extractNumericCount($p, ['beds', 'bedrooms', 'bed'])
             ?? $this->extractFirstUnitCount($units, ['bedrooms', 'bedrooms_count'])
@@ -978,6 +980,8 @@ class ProjectController extends Controller
             'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
             'amenities' => array_values($amenities),
             'amenities_image' => (string)$amenitiesImage,
+            'specification_image' => (string)$specificationImage,
+            'get_in_touch_image' => (string)$getInTouchImage,
             'gallery_images' => array_values($galleryImages),
             'specifications' => array_values($specifications),
             'nearby_locations' => array_values($nearbyPlaces),
@@ -1112,6 +1116,8 @@ class ProjectController extends Controller
         $floorPlanImages = $this->extractFloorPlanImages($p, $units, $formatImg);
         $galleryImages = $this->extractGalleryImages($p, $formatImg);
         $amenitiesImage = !empty($p['amenities_image']) ? $formatImg($p['amenities_image']) : (!empty($p['amenitiesImage']) ? $formatImg($p['amenitiesImage']) : '');
+        $specificationImage = !empty($p['specification_image']) ? $formatImg($p['specification_image']) : (!empty($p['specificationImage']) ? $formatImg($p['specificationImage']) : '');
+        $getInTouchImage = !empty($p['get_in_touch_image']) ? $formatImg($p['get_in_touch_image']) : (!empty($p['getInTouchImage']) ? $formatImg($p['getInTouchImage']) : '');
         $nearbyPlaces = $this->extractNearbyPlaces($p, $formatImg);
         $topBeds = $this->extractNumericCount($p, ['beds', 'bedrooms', 'bed'])
             ?? $this->extractFirstUnitCount($units, ['bedrooms', 'bedrooms_count'])
@@ -1163,6 +1169,8 @@ class ProjectController extends Controller
             'service_charge_per_emi' => (string)($p['service_charge_per_emi'] ?? '5,000'),
             'amenities' => array_values($amenities),
             'amenities_image' => (string)$amenitiesImage,
+            'specification_image' => (string)$specificationImage,
+            'get_in_touch_image' => (string)$getInTouchImage,
             'gallery_images' => array_values($galleryImages),
             'specifications' => array_values($specifications),
             'nearby_locations' => array_values($nearbyPlaces),
@@ -1466,6 +1474,8 @@ class ProjectController extends Controller
             $item['floor_plan_images'] = $this->extractFloorPlanImages($item, $rawUnits, $formatImg);
             $item['gallery_images'] = $this->extractGalleryImages($item, $formatImg);
             $item['amenities_image'] = !empty($item['amenities_image']) ? $formatImg($item['amenities_image']) : (!empty($item['amenitiesImage']) ? $formatImg($item['amenitiesImage']) : '');
+            $item['specification_image'] = !empty($item['specification_image']) ? $formatImg($item['specification_image']) : (!empty($item['specificationImage']) ? $formatImg($item['specificationImage']) : '');
+            $item['get_in_touch_image'] = !empty($item['get_in_touch_image']) ? $formatImg($item['get_in_touch_image']) : (!empty($item['getInTouchImage']) ? $formatImg($item['getInTouchImage']) : '');
             $nearby = $this->extractNearbyPlaces($item, $formatImg);
             $item['nearby_locations'] = $nearby;
             $item['nearby_places'] = $nearby;
